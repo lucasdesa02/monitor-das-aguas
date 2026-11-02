@@ -1,0 +1,722 @@
+﻿// src/lib/services/hydrologySources.ts
+// Serviços para buscar dados hidrológicos de fontes públicas (SGB, INEA, etc.)
+
+import https from 'https';
+import { Station } from '@/types/hydrology';
+import { FloodEventProperties, FloodEventFeature } from '@/lib/services/floodEvents';
+import { NatividadeFloodProperties } from '@/lib/services/natividadeFlood';
+import { 
+  fetchAnaTelemetricSeries, 
+  normalizeWaterLevelData,
+  getAnaStationCode,
+  getValidStationSlugs 
+} from '@/lib/services/anaHidroWeb';
+
+export interface RealTimeStationData {
+  stationCode: string;
+  stationName: string;
+  riverName: string;
+  municipality: string;
+  state: string;
+  latitude: number;
+  longitude: number;
+  waterLevel?: number;
+  flowRate?: number;
+  timestamp: string;
+  unit: 'm' | 'm3s' | 'cm';
+  source: 'SGB' | 'INEA' | 'CEMADEN' | 'ANA';
+  status: 'normal' | 'attention' | 'alert' | 'critical' | 'unknown';
+}
+
+export interface SGBStationFeature {
+  type: 'Feature';
+  geometry: { type: 'Point'; coordinates: [number, number] };
+  properties: {
+    CD_ESTACAO: string;
+    NM_ESTACAO: string;
+    NM_RIO: string;
+    NM_BACIA_HIDROGRAFICA: string;
+    NM_MUNICIPIO: string;
+    NM_ESTADO: string;
+    NM_TIPO_ESTACAO: string;
+    SI_TIPO_ESTACAO: string;
+    NM_OBSERVADOR: string;
+    NU_CELULAR: string;
+    DS_LOCALIZACAO_ESTACAO: string;
+    DS_ACESSIBILIDADE_ESTACAO: string;
+  };
+}
+
+export interface SGBStationsResponse {
+  type: 'FeatureCollection';
+  features: SGBStationFeature[];
+}
+
+const SGB_GEOPORTAL_BASE = 'https://geoportal.sgb.gov.br/server/rest/services';
+
+const ENDPOINTS = {
+  sgbStations: SGB_GEOPORTAL_BASE + '/Estacoes_SGIH/MapServer/0/query',
+  sgbFloodExtent: SGB_GEOPORTAL_BASE + '/gestaoterritorial/inundacao/FeatureServer/0/query',
+  baciaMuriaeBase: SGB_GEOPORTAL_BASE + '/hidrologia/BACIA_DO_RIO_MURIA%C3%89/MapServer',
+  ineaMapa: 'https://alertadecheias.inea.rj.gov.br/mapa.php',
+  ineaDados: 'https://alertadecheias.inea.rj.gov.br/dados.php',
+};
+
+// Tipos para cenários de inundaçào SGB
+export type CotaLayer = 400 | 425 | 450 | 475 | 500 | 525 | 550 | 575 | 600 | 625 | 650 | 675 | 700 | 725 | 750;
+export type PeriodoRetornoLayer = 2 | 5 | 10 | 15 | 20 | 50 | 100;
+
+export const TARGET_STATIONS = [
+  { code: '58930000', name: 'Carangola', river: 'RIO CARANGOLA', municipality: 'Carangola', state: 'MG', type: 'FDT', latitude: -20.7388, longitude: -42.0243 },
+  { code: '58934000', name: 'Porciúncula', river: 'RIO CARANGOLA', municipality: 'Porciúncula', state: 'RJ', type: 'FDT', latitude: -20.9616, longitude: -42.0378 },
+  { code: '58920000', name: 'Patrocínio do Muriaé', river: 'RIO MURIAÉ', municipality: 'Patrocínio do Muriaé', state: 'MG', type: 'FDT', latitude: -21.1509, longitude: -42.2148 },
+  { code: '58940000', name: 'Itaperuna', river: 'RIO MURIAÉ', municipality: 'Itaperuna', state: 'RJ', type: 'FDT', latitude: -21.2075, longitude: -41.8922 },
+  { code: '58960000', name: 'Cardoso Moreira', river: 'RIO MURIAÉ', municipality: 'Cardoso Moreira', state: 'RJ', type: 'FDST', latitude: -21.5005, longitude: -41.6106 },
+  { code: '58934500', name: 'Natividade', river: 'RIO CARANGOLA', municipality: 'Natividade', state: 'RJ', type: 'FDT', latitude: -21.03186, longitude: -41.99336 }, // Bairro Balneário, Natividade-RJ, operadora Água & Solo Estudos e Projetos LTDA, código PLU 2141093
+] as const;
+
+export type TargetStationCode = typeof TARGET_STATIONS[number]['code'];
+
+// Mapeamento de códigos de estaçào para URLs das páginas regionais do INEA
+// Note: INEA only covers Rio de Janeiro state. MG stations must come from ANA/SGB
+// ANA: não verificado se há telemetria para esta estação
+// Only Natividade and Itaperuna are currently available on INEA pages.
+const INEA_REGIONAL_PAGES: Record<string, string> = {
+  '58934500': 'https://alertadecheias.inea.rj.gov.br/dados/baixo_paraiba_do_sul_e_itabapoana.php', // Natividade - CONFIRMED
+  '58940000': 'https://alertadecheias.inea.rj.gov.br/dados/baixo_paraiba_do_sul_e_itabapoana.php', // Itaperuna - CONFIRMED
+  // The following stations are NOT on INEA pages:
+  // '58934000': Porciúncula (RJ) - not listed on any INEA regional page
+  // '58930000': Carangola (MG) - MG state, not covered by INEA RJ
+  // '58920000': Patrocínio do Muriaé (MG) - MG state, not covered by INEA RJ
+  // '58960000': Cardoso Moreira (RJ) - not listed on any INEA regional page
+};
+
+function buildQueryParams(params: Record<string, string>): string {
+  const searchParams = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => searchParams.append(key, value));
+  return searchParams.toString();
+}
+
+async function fetchGeoJSON<T>(url: string): Promise<T> {
+  const response = await fetch(url, {
+    headers: { 'Accept': 'application/geo+json, application/json' },
+    next: { revalidate: 300 },
+  });
+  if (!response.ok) throw new Error('Erro ao buscar ' + url + ': ' + response.status + ' ' + response.statusText);
+  return response.json();
+}
+
+export async function fetchSGBStations(): Promise<Station[]> {
+  const whereClause = TARGET_STATIONS.map(s => 'CD_ESTACAO = ' + s.code).join(' OR ');
+  const params = buildQueryParams({
+    where: whereClause, outFields: '*', returnGeometry: 'true', f: 'geojson', outSR: '4326',
+  });
+  const url = ENDPOINTS.sgbStations + '?' + params;
+  const data = await fetchGeoJSON<SGBStationsResponse>(url);
+  return data.features.map((feature) => ({
+    id: 'sgb-' + feature.properties.CD_ESTACAO,
+    slug: feature.properties.CD_ESTACAO.toLowerCase(),
+    code: feature.properties.CD_ESTACAO,
+    name: feature.properties.NM_ESTACAO,
+    river: feature.properties.NM_RIO,
+    municipality: feature.properties.NM_MUNICIPIO,
+    state: feature.properties.NM_ESTADO,
+    latitude: feature.geometry.coordinates[1],
+    longitude: feature.geometry.coordinates[0],
+    institution: 'SGB',
+    status: 'available' as const,
+    lastObservationTime: undefined,
+    currentLevel: undefined,
+    currentFlow: undefined,
+    unit: 'cm',
+    provenance: 'official' as const,
+    officialReference: undefined,
+  }));
+}
+
+// ============================================================
+// SERVIÇO SGB - DADOS TELEMÉTRICOS EM TEMPO REAL
+// ============================================================
+
+export interface SGBTelemetryReading {
+  stationCode: string;
+  timestamp: string;
+  waterLevel?: number; // em cm
+  flowRate?: number; // em m3/s
+  rainfall?: number; // em mm
+  raw: Record<string, unknown>;
+}
+
+// SGB Telemetry: The Estacoes_SGIH layer only provides metadata, not real-time telemetry.
+// Real-time telemetry for SGB surface water stations is not publicly available via REST API.
+// The RIMAS service (hidrologia/rimas) provides groundwater level data, not surface water.
+// For surface water real-time data, we rely on INEA's web interface.
+// This function is kept for future use if SGB exposes a telemetry endpoint.
+
+async function fetchSGBTelemetry(stationCode: string, hours: number = 24): Promise<SGBTelemetryReading[]> {
+  // SGB doesn't currently expose a public telemetry endpoint for surface water stations
+  // The Estacoes_SGIH layer only has metadata (station location, type, etc.)
+  // Return empty array - we'll use INEA for real-time data
+  console.warn('[SGB] Telemetry endpoint not available for surface water stations. Using INEA instead.');
+  return [];
+}
+
+// Since SGB doesn't expose a public telemetry endpoint for surface water stations,
+// this function returns empty array. Real-time data comes from INEA.
+// Station coordinates are available from SGB metadata (Estacoes_SGIH layer).
+// If SGB telemetry becomes available in the future, this function can be updated.
+
+export async function fetchSGBRealTimeData(): Promise<RealTimeStationData[]> {
+  // SGB surface water telemetry not publicly available via REST API
+  // Coordinates for target stations are available from SGB metadata (see TARGET_STATIONS)
+  // Real-time data is sourced from INEA
+  return [];
+}
+
+// ============================================================
+// SERVIÇO INEA - HTML PARSING PARA DADOS EM TEMPO REAL
+// ============================================================
+
+export async function fetchINEARealTimeData(): Promise<RealTimeStationData[]> {
+  const results: RealTimeStationData[] = [];
+
+  // Agrupar estações por página regional para minimizar requests
+  const stationsByPage: Record<string, Array<typeof TARGET_STATIONS[number]>> = {};
+  for (const station of TARGET_STATIONS) {
+    const pageUrl = INEA_REGIONAL_PAGES[station.code];
+    if (pageUrl) {
+      if (!stationsByPage[pageUrl]) stationsByPage[pageUrl] = [];
+      stationsByPage[pageUrl].push(station);
+    }
+  }
+
+  // Fetch cada página regional uma vez
+  for (const [pageUrl, stations] of Object.entries(stationsByPage)) {
+    try {
+      const pageData = await fetchINEAPageData(pageUrl);
+      if (pageData) {
+        for (const station of stations) {
+          const stationData = pageData.find(d => d.stationName === station.name);
+          if (stationData) {
+            results.push({
+              ...stationData,
+              source: 'INEA',
+            });
+          }
+        }
+      }
+    } catch (error) {
+      console.warn('[INEA] Failed to fetch page ' + pageUrl + ':', error);
+    }
+  }
+
+  return results;
+}
+
+async function fetchINEAPageData(pageUrl: string): Promise<Omit<RealTimeStationData, 'source'>[] | null> {
+  // Use native https module to bypass certificate verification
+  // Next.js fetch doesn't support custom agents, so we use https.get directly
+  return new Promise((resolve, reject) => {
+    const agent = new https.Agent({ rejectUnauthorized: false });
+    
+    https.get(pageUrl, { 
+      agent,
+      headers: {
+        'Accept': 'text/html,application/xhtml+xml',
+        'User-Agent': 'Mozilla/5.0 (compatible; MonitorDasAguas/1.0)',
+      }
+    }, (res: NodeJS.ReadableStream) => {
+      let data = '';
+      res.on('data', (chunk: Buffer | string) => { data += chunk.toString(); });
+      res.on('end', () => {
+        try {
+          const parsed = parseINEARegionalHTML(data);
+          resolve(parsed);
+        } catch (error) {
+          reject(error);
+        }
+      });
+    }).on('error', (error: Error) => {
+      reject(error);
+    });
+  });
+}
+
+function parseINEARegionalHTML(html: string): Omit<RealTimeStationData, 'source'>[] {
+  const results: Omit<RealTimeStationData, 'source'>[] = [];
+
+  // Extrair todas as linhas da tabela
+  const tableRowRegex = /<tr[^>]*>([\s\S]*?)<\/tr>/gi;
+  const rows = html.match(tableRowRegex) || [];
+
+  for (const row of rows) {
+    const cellRegex = /<td[^>]*>([\s\S]*?)<\/td>/gi;
+    const cells: string[] = [];
+    let match;
+    while ((match = cellRegex.exec(row)) !== null) {
+      cells.push(cleanHtml(match[1]));
+    }
+
+    // Esperamos 16 colunas (baseado na estrutura observada)
+    if (cells.length >= 16) {
+      const municipality = cells[0];
+      const river = cells[1];
+      const stationName = cells[2];
+      // cells[3] = status do rio (imagem)
+      const lastReadingStr = cells[4]; // '31/10/2026 21:45'
+      const monitorStatus = cells[5]; // 'VIGILÂNCIA'
+      // cells[6] a cells[11] = chuvas acumuladas
+      const levelStr = cells[12]; // Nível Último em metros
+
+      const level = parseFloat(levelStr.replace(',', '.'));
+
+      if (!isNaN(level)) {
+        const stationInfo = TARGET_STATIONS.find(s => s.name === stationName);
+        const timestamp = parseBrazilianDateTime(lastReadingStr);
+
+        results.push({
+          stationCode: stationInfo?.code || 'unknown',
+          stationName,
+          riverName: river,
+          municipality,
+          state: stationInfo?.state || 'RJ',
+          latitude: stationInfo?.latitude || 0,
+          longitude: stationInfo?.longitude || 0,
+          waterLevel: level,
+          flowRate: undefined,
+          timestamp,
+          unit: 'm',
+          status: mapMonitorStatus(monitorStatus),
+        });
+      }
+    }
+  }
+
+  return results;
+}
+
+function parseBrazilianDateTime(dateStr: string): string {
+  // Formato: '31/10/2026 21:45'
+  const match = dateStr.match(/(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2})/);
+  
+  if (!match) {
+    throw new Error(`Formato de data inválido do INEA: ${dateStr}`);
+  }
+  
+  const [, day, month, year, hour, minute] = match;
+  // Converter para ISO com offset fixo -03:00 (horário de Brasília, sem horário de verão)
+  const isoDate = `${year}-${month}-${day}T${hour}:${minute}:00-03:00`;
+  
+  // Validar se a data é válida
+  const parsed = new Date(isoDate);
+  if (isNaN(parsed.getTime())) {
+    throw new Error(`Data inválida após parse: ${isoDate}`);
+  }
+  
+  return parsed.toISOString();
+}
+
+/**
+ * Normaliza o status hidrológico reportado pelo INEA ou outras fontes.
+ * Usa Unicode NFD (Normalization Form Decomposed) para remover diacríticos.
+ * 
+ * Mapeamentos oficiais do INEA:
+ * - NORMAL → normal
+ * - ATENÇÃO → attention
+ * - ALERTA → alert
+ * - CRÍTICO → critical
+ * - Outros → unknown
+ * 
+ * @param status Status textual da estação (ex: "ATENÇÃO", "NORMAL", etc)
+ * @returns Status normalizado
+ */
+export function mapMonitorStatus(status: string): 'normal' | 'attention' | 'alert' | 'critical' | 'unknown' {
+  // Normalização Unicode NFD + remoção de diacríticos (acentos)
+  const normalized = status
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, ''); // Remove diacríticos (combining characters)
+  
+  // Ordem de prioridade: crítico > alerta > atenção > normal
+  if (normalized.includes('CRITICO')) return 'critical';
+  if (normalized.includes('ALERTA')) return 'alert';
+  if (normalized.includes('ATENCAO')) return 'attention';
+  if (normalized.includes('NORMAL')) return 'normal';
+  
+  return 'unknown';
+}
+
+function cleanHtml(text: string): string {
+  return text
+    .replace(/<[^>]*>/g, '') // Remove tags HTML
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&/g, '&')
+    .replace(/</g, '<')
+    .replace(/>/g, '>')
+    .replace(/á/g, 'á')
+    .replace(/ç/g, 'ç')
+    .replace(/à/g, 'à')
+    .replace(/õ/g, 'õ')
+    .replace(/ê/g, 'ê')
+    .replace(/í/g, 'í')
+    .replace(/ó/g, 'ó')
+    .replace(/àº/g, 'ú')
+    .replace(/â/g, 'â')
+    .replace(/à/g, 'à')
+    .replace(/àI/g, 'É')
+    .replace(/àM/g, 'Í')
+    .replace(/àS/g, 'Ó')
+    .replace(/àZ/g, 'Ú')
+    .replace(/àB/g, 'Â')
+    .replace(/àC/g, 'à')
+    .trim();
+}
+
+export async function checkINEAAvailability(): Promise<boolean> {
+  return new Promise((resolve) => {
+    const agent = new https.Agent({ rejectUnauthorized: false });
+    
+    https.get(ENDPOINTS.ineaDados, { 
+      agent,
+      method: 'HEAD',
+    }, (res: import('http').IncomingMessage) => {
+      resolve(res.statusCode === 200);
+    }).on('error', () => {
+      resolve(false);
+    });
+  });
+}
+
+export async function fetchAllRealTimeData(): Promise<RealTimeStationData[]> {
+  const [sgbData, ineaData, anaData] = await Promise.allSettled([
+    fetchSGBRealTimeData(),
+    fetchINEARealTimeData(),
+    fetchANARealTimeData(),
+  ]);
+
+  const combined: RealTimeStationData[] = [];
+
+  if (sgbData.status === 'fulfilled') combined.push(...sgbData.value);
+  if (ineaData.status === 'fulfilled') combined.push(...ineaData.value);
+  if (anaData.status === 'fulfilled') combined.push(...anaData.value);
+
+  // Deduplicar por código da estaçào, priorizando INEA (dados mais recentes do site de alerta)
+  const seen = new Set<string>();
+  return combined.filter((d) => {
+    if (seen.has(d.stationCode)) return false;
+    seen.add(d.stationCode);
+    return true;
+  });
+}
+
+async function fetchANARealTimeData(): Promise<RealTimeStationData[]> {
+  const results: RealTimeStationData[] = [];
+  
+  // Mapeamento dos 4 códigos de estaçào que precisam da ANA (MG + fronteira RJ)
+  const anaStations = [
+    { slug: 'carangola-mg', name: 'Carangola', river: 'Rio Carangola', municipality: 'Carangola', state: 'MG', latitude: -20.8833, longitude: -42.0333 },
+    { slug: 'patrocinio-do-muriae-mg', name: 'Patrocínio do Muriaé', river: 'Rio Muriaé', municipality: 'Patrocínio do Muriaé', state: 'MG', latitude: -21.1333, longitude: -42.1500 },
+    { slug: 'porciuncula-rj', name: 'Porciúncula', river: 'Rio Muriaé', municipality: 'Porciúncula', state: 'RJ', latitude: -20.9833, longitude: -41.9500 },
+    { slug: 'cardoso-moreira-rj', name: 'Cardoso Moreira', river: 'Rio Muriaé', municipality: 'Cardoso Moreira', state: 'RJ', latitude: -21.2667, longitude: -41.6667 },
+  ];
+
+  const endDate = new Date();
+  const startDate = new Date(endDate.getTime() - 7 * 24 * 60 * 60 * 1000); // 7 dias
+  const formatDate = (d: Date) => d.toISOString().split('T')[0];
+
+  for (const station of anaStations) {
+    const stationCode = getAnaStationCode(station.slug);
+    if (!stationCode) continue;
+
+    try {
+      const rawData = await fetchAnaTelemetricSeries({
+        stationCode,
+        startDate: formatDate(startDate),
+        endDate: formatDate(endDate),
+        filterType: 'DATA_LEITURA',
+      });
+
+      const normalizedData = normalizeWaterLevelData(rawData);
+      
+      if (normalizedData.length > 0) {
+        // Pegar o último valor para determinar nível atual e status
+        const latest = normalizedData[normalizedData.length - 1];
+        const waterLevelM = latest.valueCm / 100; // cm para metros
+        
+        // Determinar status baseado no nível (simplificado)
+        let status: 'normal' | 'attention' | 'alert' | 'critical' | 'unknown' = 'unknown';
+        if (waterLevelM > 5) status = 'critical';
+        else if (waterLevelM > 4) status = 'alert';
+        else if (waterLevelM > 3) status = 'attention';
+        else status = 'normal';
+
+        results.push({
+          stationCode: String(stationCode),
+          stationName: station.name,
+          riverName: station.river,
+          municipality: station.municipality,
+          state: station.state,
+          latitude: station.latitude,
+          longitude: station.longitude,
+          waterLevel: waterLevelM,
+          flowRate: undefined,
+          timestamp: latest.observedAt,
+          unit: 'm',
+          source: 'ANA',
+          status,
+        });
+      }
+    } catch (error) {
+      console.warn(`[ANA] Failed to fetch data for ${station.slug} (${stationCode}):`, error);
+    }
+  }
+
+  return results;
+}
+
+// ============================================================
+// SERVIÇO SGB - EVENTOS DE INUNDAÇàO (EXTENSàO DE ALAGAMENTO)
+// ============================================================
+
+export async function fetchSGBFloodEvents(): Promise<FloodEventFeature[]> {
+  const params = buildQueryParams({
+    where: '1=1',
+    outFields: '*',
+    returnGeometry: 'true',
+    f: 'geojson',
+    outSR: '4326',
+  });
+  const url = ENDPOINTS.sgbFloodExtent + '?' + params;
+
+  try {
+    const data = await fetchGeoJSON<{ type: 'FeatureCollection'; features: FloodEventFeature[] }>(url);
+    return data.features.filter((f) => f.geometry && f.geometry.coordinates.length > 0);
+  } catch (error) {
+    console.warn('[SGB] Failed to fetch flood events:', error);
+    return [];
+  }
+}
+
+export async function fetchSGBFloodEventsByBacia(bacia: string): Promise<FloodEventFeature[]> {
+  const params = buildQueryParams({
+    where: 'NM_BACIA_HIDROGRAFICA LIKE ' + bacia.toUpperCase(),
+    outFields: '*',
+    returnGeometry: 'true',
+    f: 'geojson',
+    outSR: '4326',
+  });
+  const url = ENDPOINTS.sgbFloodExtent + '?' + params;
+
+  try {
+    const data = await fetchGeoJSON<{ type: 'FeatureCollection'; features: FloodEventFeature[] }>(url);
+    return data.features.filter((f) => f.geometry && f.geometry.coordinates.length > 0);
+  } catch (error) {
+    console.warn('[SGB] Failed to fetch flood events for bacia ' + bacia + ':', error);
+    return [];
+  }
+}
+
+// ============================================================
+// SERVIÇO SGB - CENÁRIOS DE INUNDAÇàO (COTAS E PERÍODOS DE RETORNO)
+// ============================================================
+
+const BACIA_MURIAE_BASE = SGB_GEOPORTAL_BASE + '/hidrologia/BACIA_DO_RIO_MURIA%C3%89/MapServer';
+
+export async function fetchSGBFloodCota(cota: CotaLayer): Promise<FloodEventFeature[]> {
+  // Camadas 3 a 17 = COTA_0400cm a COTA_0750cm (incremento de 25cm)
+  const layerId = 3 + ((cota - 400) / 25);
+  const params = buildQueryParams({
+    where: '1=1',
+    outFields: '*',
+    returnGeometry: 'true',
+    f: 'geojson',
+    outSR: '4326',
+  });
+  const url = BACIA_MURIAE_BASE + '/' + layerId + '/query?' + params;
+
+  try {
+    const data = await fetchGeoJSON<{ type: 'FeatureCollection'; features: FloodEventFeature[] }>(url);
+    return data.features
+      .filter((f) => f.geometry && f.geometry.coordinates.length > 0)
+      .map((f) => ({
+        ...f,
+        properties: {
+          ...f.properties,
+          event_type: 'scenario' as const,
+          scenario_type: 'cota' as const,
+          scenario_value: cota,
+        },
+      }));
+  } catch (error) {
+    console.warn('[SGB] Failed to fetch flood cota ' + cota + ':', error);
+    return [];
+  }
+}
+
+export async function fetchSGBFloodPeriodoRetorno(tr: PeriodoRetornoLayer): Promise<FloodEventFeature[]> {
+  // Camadas 18 a 24 = TR_002anos a TR_100anos
+  const trValues: PeriodoRetornoLayer[] = [2, 5, 10, 15, 20, 50, 100];
+  const layerIndex = trValues.indexOf(tr);
+  if (layerIndex === -1) return [];
+  const layerId = 18 + layerIndex;
+  
+  const params = buildQueryParams({
+    where: '1=1',
+    outFields: '*',
+    returnGeometry: 'true',
+    f: 'geojson',
+    outSR: '4326',
+  });
+  const url = BACIA_MURIAE_BASE + '/' + layerId + '/query?' + params;
+
+  try {
+    const data = await fetchGeoJSON<{ type: 'FeatureCollection'; features: FloodEventFeature[] }>(url);
+    return data.features
+      .filter((f) => f.geometry && f.geometry.coordinates.length > 0)
+      .map((f) => ({
+        ...f,
+        properties: {
+          ...f.properties,
+          event_type: 'scenario' as const,
+          scenario_type: 'periodo_retorno' as const,
+          scenario_value: tr,
+        },
+      }));
+  } catch (error) {
+    console.warn('[SGB] Failed to fetch flood periodo retorno ' + tr + ':', error);
+    return [];
+  }
+}
+
+// ============================================================
+// SERVIÇO NATIVIDADE - EVENTOS DE INUNDAÇàO HISTÓRICOS
+// ============================================================
+
+export async function fetchNatividadeFloodEvents(): Promise<FloodEventFeature[]> {
+  try {
+    const response = await fetch('/api/flood-events/natividade', {
+      headers: { 'Accept': 'application/json' },
+      next: { revalidate: 3600 },
+    });
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const data = await response.json();
+    return data.features || [];
+  } catch (error) {
+    console.warn('[Natividade] Failed to fetch flood events:', error);
+    return [];
+  }
+}
+
+export async function fetchNatividadeFloodEventsByYear(year: number): Promise<FloodEventFeature[]> {
+  try {
+    const response = await fetch('/api/flood-events/natividade?year=' + year, {
+      headers: { 'Accept': 'application/json' },
+      next: { revalidate: 3600 },
+    });
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const data = await response.json();
+    return data.features || [];
+  } catch (error) {
+    console.warn('[Natividade] Failed to fetch flood events for year ' + year + ':', error);
+    return [];
+  }
+}
+
+// ============================================================
+// SERVIÇO SGB - ESTAÇÕES SGIH PARA MAPA
+// ============================================================
+
+export async function fetchSGIHStations(): Promise<Station[]> {
+  // Buscar todas as estações SGIH da bacia do Rio Muriaé
+  const params = buildQueryParams({
+    where: 'NM_BACIA_HIDROGRAFICA LIKE ' + '%MURIAÉ%',
+    outFields: '*',
+    returnGeometry: 'true',
+    f: 'geojson',
+    outSR: '4326',
+  });
+  const url = ENDPOINTS.sgbStations + '?' + params;
+  const data = await fetchGeoJSON<SGBStationsResponse>(url);
+  return data.features.map((feature) => ({
+    id: 'sgih-' + feature.properties.CD_ESTACAO,
+    slug: feature.properties.CD_ESTACAO.toLowerCase(),
+    code: feature.properties.CD_ESTACAO,
+    name: feature.properties.NM_ESTACAO,
+    river: feature.properties.NM_RIO,
+    municipality: feature.properties.NM_MUNICIPIO,
+    state: feature.properties.NM_ESTADO,
+    latitude: feature.geometry.coordinates[1],
+    longitude: feature.geometry.coordinates[0],
+    institution: 'SGB',
+    status: 'available' as const,
+    lastObservationTime: undefined,
+    currentLevel: undefined,
+    currentFlow: undefined,
+    unit: 'cm',
+    provenance: 'official' as const,
+    officialReference: undefined,
+  }));
+}
+
+export async function fetchSGIHStationsByMunicipality(municipality: string): Promise<Station[]> {
+  const params = buildQueryParams({
+    where: 'NM_MUNICIPIO LIKE ' + '%' + municipality.toUpperCase() + '%',
+    outFields: '*',
+    returnGeometry: 'true',
+    f: 'geojson',
+    outSR: '4326',
+  });
+  const url = ENDPOINTS.sgbStations + '?' + params;
+  const data = await fetchGeoJSON<SGBStationsResponse>(url);
+  return data.features.map((feature) => ({
+    id: 'sgih-' + feature.properties.CD_ESTACAO,
+    slug: feature.properties.CD_ESTACAO.toLowerCase(),
+    code: feature.properties.CD_ESTACAO,
+    name: feature.properties.NM_ESTACAO,
+    river: feature.properties.NM_RIO,
+    municipality: feature.properties.NM_MUNICIPIO,
+    state: feature.properties.NM_ESTADO,
+    latitude: feature.geometry.coordinates[1],
+    longitude: feature.geometry.coordinates[0],
+    institution: 'SGB',
+    status: 'available' as const,
+    lastObservationTime: undefined,
+    currentLevel: undefined,
+    currentFlow: undefined,
+    unit: 'cm',
+    provenance: 'official' as const,
+    officialReference: undefined,
+  }));
+}
+
+export async function fetchSGIHStationsByRiver(river: string): Promise<Station[]> {
+  const params = buildQueryParams({
+    where: 'NM_RIO LIKE ' + '%' + river.toUpperCase() + '%',
+    outFields: '*',
+    returnGeometry: 'true',
+    f: 'geojson',
+    outSR: '4326',
+  });
+  const url = ENDPOINTS.sgbStations + '?' + params;
+  const data = await fetchGeoJSON<SGBStationsResponse>(url);
+  return data.features.map((feature) => ({
+    id: 'sgih-' + feature.properties.CD_ESTACAO,
+    slug: feature.properties.CD_ESTACAO.toLowerCase(),
+    code: feature.properties.CD_ESTACAO,
+    name: feature.properties.NM_ESTACAO,
+    river: feature.properties.NM_RIO,
+    municipality: feature.properties.NM_MUNICIPIO,
+    state: feature.properties.NM_ESTADO,
+    latitude: feature.geometry.coordinates[1],
+    longitude: feature.geometry.coordinates[0],
+    institution: 'SGB',
+    status: 'available' as const,
+    lastObservationTime: undefined,
+    currentLevel: undefined,
+    currentFlow: undefined,
+    unit: 'cm',
+    provenance: 'official' as const,
+    officialReference: undefined,
+  }));
+}
+

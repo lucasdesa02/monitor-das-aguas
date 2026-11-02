@@ -1,0 +1,343 @@
+﻿'use client';
+
+import React, { useEffect, useState } from 'react';
+import { MapContainer, TileLayer, Marker, Popup, ZoomControl, GeoJSON, LayersControl } from 'react-leaflet';
+import type { GeoJsonObject } from 'geojson';
+import 'leaflet/dist/leaflet.css';
+import { ExtendedStationMeta } from '@/lib/services/anaArcGis';
+import Link from 'next/link';
+import { ExternalLink, Layers, ChevronDown, ChevronUp, Info, AlertTriangle } from 'lucide-react';
+
+import L from 'leaflet';
+
+delete (L.Icon.Default.prototype as unknown as { _getIconUrl?: () => string })._getIconUrl;
+L.Icon.Default.mergeOptions({
+  iconRetinaUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png',
+  iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
+  shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
+});
+
+interface MapStation extends ExtendedStationMeta {
+  matched: boolean;
+  river?: string;
+  municipality?: string;
+}
+
+interface FloodFeature {
+  type: 'Feature';
+  properties: {
+    classe: 'Alta' | 'Média' | 'Baixa';
+    ano: number | null;
+    fonte: string;
+    executor: string | null;
+    municipio: string;
+    uf: string;
+    processo: string;
+    projeto: string;
+    geometria: string;
+  };
+  geometry: {
+    type: 'Polygon' | 'MultiPolygon';
+    coordinates: number[][][] | number[][][][];
+  };
+}
+
+interface FloodGeoJSON {
+  type: 'FeatureCollection';
+  features: FloodFeature[];
+}
+
+interface MapViewProps {
+  stations: MapStation[];
+  center: [number, number];
+}
+
+const CLASS_STYLES: Record<string, { color: string; fillColor: string; label: string }> = {
+  Alta: { color: '#dc2626', fillColor: '#ef4444', label: 'Alta' },
+  Média: { color: '#ea580c', fillColor: '#f97316', label: 'Média' },
+  Baixa: { color: '#ca8a04', fillColor: '#eab308', label: 'Baixa' },
+};
+
+function getStyle(feature: FloodFeature | import("geojson").Feature<import("geojson").Geometry, Record<string, unknown>> | undefined) {
+  if (!feature) {
+    return { color: "#ca8a04", weight: 1.5, opacity: 0.9, fillColor: "#eab308", fillOpacity: 0.35 };
+  }
+  const classe = feature.properties.classe as "Alta" | "Média" | "Baixa";
+  const style = CLASS_STYLES[classe] || CLASS_STYLES['Baixa'];
+  return {
+    color: style.color,
+    weight: 1.5,
+    opacity: 0.9,
+    fillColor: style.fillColor,
+    fillOpacity: 0.35,
+  };
+}
+
+function getHighlightStyle() {
+  return {
+    weight: 3,
+    color: '#1f2937',
+    fillOpacity: 0.5,
+  };
+}
+function escapeHtml(text: string | number | null | undefined): string {
+  if (text === null || text === undefined) return '';
+  return String(text)
+    .replace(/&/g, '&')
+    .replace(/</g, '<')
+    .replace(/>/g, '>')
+    .replace(/"/g, '"')
+    .replace(/'/g, '&#039;');
+}
+
+export function MapView({ stations, center }: MapViewProps) {
+  const [floodData, setFloodData] = useState<FloodGeoJSON | null>(null);
+  const [loadingFlood, setLoadingFlood] = useState(true);
+  const [floodError, setFloodError] = useState<string | null>(null);
+  const [visibleClasses, setVisibleClasses] = useState<Set<string>>(new Set(['Alta', 'Média', 'Baixa']));
+  const [showFloodLegend, setShowFloodLegend] = useState(true);
+  const [showFloodInfo, setShowFloodInfo] = useState(false);
+
+  useEffect(() => {
+    fetch('/flood_natividade.geojson')
+      .then(res => {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+      })
+      .then(data => {
+        setFloodData(data);
+        setLoadingFlood(false);
+      })
+      .catch(err => {
+        setFloodError(err.message);
+        setLoadingFlood(false);
+      });
+  }, []);
+
+  const toggleClass = (classe: string) => {
+    setVisibleClasses(prev => {
+      const next = new Set(prev);
+      if (next.has(classe)) next.delete(classe);
+      else next.add(classe);
+      return next;
+    });
+  };
+
+  const allClasses = ['Alta', 'Média', 'Baixa'] as const;
+
+  const floodLayers = allClasses.map(classe => {
+    const style = CLASS_STYLES[classe];
+    // Pre-filter features to avoid TypeScript issues with object literal in JSX
+    const classFeatures = floodData
+      ? floodData.features.filter(f => f.properties.classe === classe)
+      : [];
+    const classData = {
+      type: 'FeatureCollection' as const,
+      features: classFeatures
+    };
+    return (
+      <LayersControl.Overlay key={classe} name={style.label}>
+        {floodData && (
+          <GeoJSON
+            data={classData as GeoJsonObject}
+            style={getStyle}
+            onEachFeature={(feature, layer) => {
+              layer.on({
+                mouseover: (e: L.LeafletMouseEvent) => e.target.setStyle(getHighlightStyle()),
+                mouseout: (e: L.LeafletMouseEvent) => e.target.setStyle(getStyle(feature as FloodFeature)),
+              });
+              const props = feature.properties;
+              const safe = {
+                classe: escapeHtml(props.classe),
+                municipio: escapeHtml(props.municipio),
+                uf: escapeHtml(props.uf),
+                processo: escapeHtml(props.processo),
+                projeto: escapeHtml(props.projeto),
+                ano: escapeHtml(props.ano),
+              };
+              layer.bindPopup(
+                '<div class=\"p-1 min-w-[220px]\">' +
+                  '<h4 class=\"font-bold text-slate-900 mb-1\">Área de Suscetibilidade: ' + safe.classe + '</h4>' +
+                  '<p class=\"text-xs text-slate-600\"><strong>Município:</strong> ' + safe.municipio + '/' + safe.uf + '</p>' +
+                  '<p class=\"text-xs text-slate-600\"><strong>Processo:</strong> ' + safe.processo + '</p>' +
+                  '<p class=\"text-xs text-slate-600\"><strong>Projeto:</strong> ' + safe.projeto + '</p>' +
+                  (safe.ano ? '<p class=\"text-xs text-slate-600\"><strong>Ano:</strong> ' + safe.ano + '</p>' : '') +
+                  '<p class=\"text-xs text-slate-600\"><strong>Fonte:</strong> SGB/CPRM</p>' +
+                '</div>'
+              );
+            }}
+          />
+        )}
+      </LayersControl.Overlay>
+    );
+  });
+
+  return (
+    <div className="h-[500px] sm:h-[600px] rounded-xl overflow-hidden border border-slate-200 shadow-sm relative">
+      <MapContainer
+        center={center}
+        zoom={11}
+        scrollWheelZoom={true}
+        style={{ width: '100%', height: '100%' }}
+      >
+        <TileLayer
+          attribution='&copy; <a href=\"https://www.openstreetmap.org/copyright\">OpenStreetMap</a> contributors &copy; <a href=\"https://portal1.snirh.gov.br/\">SNIRH/ANA</a>'
+          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+        />
+        <ZoomControl position="topright" />
+
+        {loadingFlood && (
+          <div className="absolute top-4 left-4 z-50 bg-white px-3 py-1.5 rounded-lg shadow-lg text-sm text-slate-600 flex items-center gap-2">
+            <div className="w-4 h-4 border-2 border-teal-500 border-t-transparent rounded-full animate-spin" />
+            Carregando áreas de inundação...
+          </div>
+        )}
+
+        {floodError && (
+          <div className="absolute top-4 left-4 z-50 bg-red-50 border border-red-200 px-3 py-1.5 rounded-lg text-sm text-red-700 flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            Erro ao carregar áreas: {floodError}
+          </div>
+        )}
+
+        {floodData && (
+          <LayersControl position="topright">
+            <LayersControl.BaseLayer name="OpenStreetMap" checked>
+              <TileLayer
+                attribution='&copy; <a href=\"https://www.openstreetmap.org/copyright\">OpenStreetMap</a>'
+                url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+              />
+            </LayersControl.BaseLayer>
+            <LayersControl.BaseLayer name="Satélite (Esri)">
+              <TileLayer
+                attribution='Tiles &copy; Esri &copy; <a href=\"https://www.openstreetmap.org/copyright\">OpenStreetMap</a>'
+                url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+              />
+            </LayersControl.BaseLayer>
+            {floodLayers}
+          </LayersControl>
+        )}
+
+        {stations.map((station, i) => (
+          <Marker
+            key={i}
+            position={[station.latitude!, station.longitude!]}
+            icon={L.divIcon({
+              className: `custom-marker ${station.matched ? 'matched' : 'unmatched'}`,
+              html: `<div class=\"marker-inner ${station.matched ? '' : 'unmatched'}\">${station.operating === 1 ? '??' : station.operating === 0 ? '??' : '?'}</div>`,
+              iconSize: [28, 28],
+              iconAnchor: [14, 14],
+            })}
+          >
+            <Popup>
+              <div className="p-1 min-w-[200px]">
+                <h3 className="font-bold text-slate-900">{station.name}</h3>
+                <p className="text-sm text-slate-600">Código ANA: {station.code || '—'}</p>
+                <p className="text-sm text-slate-600">Rio: {station.river || station.basin}</p>
+                <p className="text-sm text-slate-600">Município: {station.municipality || station.subBasin}, {station.state}</p>
+                <p className="text-sm text-slate-600">
+                  Situação: <span className={station.operating === 1 ? 'text-emerald-700' : station.operating === 0 ? 'text-red-700' : 'text-slate-600'}>
+                    {station.operating === 1 ? 'Operando' : station.operating === 0 ? 'Parada' : 'Desconhecida'}
+                  </span>
+                </p>
+                {station.matched && station.originalSlug && (
+                  <Link
+                    href={'/estacoes/' + station.originalSlug}
+                    className="inline-flex items-center gap-1 mt-2 text-xs text-teal-700 hover:underline"
+                  >
+                    <ExternalLink className="w-3 h-3" />
+                    Ver detalhes da estação
+                  </Link>
+                )}
+                <p className="text-xs text-slate-400 mt-1">Atualização cadastral: {station.lastUpdate ? new Date(station.lastUpdate).toLocaleDateString('pt-BR') : 'Desconhecida'}</p>
+              </div>
+            </Popup>
+          </Marker>
+        ))}
+      </MapContainer>
+
+      {/* Flood Susceptibility Legend & Info Panel */}
+      <div className="absolute bottom-2 right-2 z-40 bg-white/95 backdrop-blur-sm rounded-lg shadow-lg border border-slate-200 max-w-xs">
+        <div className="p-3 border-b border-slate-200 flex items-center justify-between">
+          <h4 className="font-semibold text-slate-900 flex items-center gap-1.5">
+            <Layers className="w-4 h-4 text-teal-600" />
+            Áreas Suscetíveis a Inundação
+          </h4>
+          <button
+            onClick={() => setShowFloodLegend(!showFloodLegend)}
+            className="p-1 rounded hover:bg-slate-100 text-slate-500 transition"
+            aria-label={showFloodLegend ? 'Ocultar legenda' : 'Mostrar legenda'}
+          >
+            {showFloodLegend ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+          </button>
+        </div>
+
+        {showFloodLegend && (
+          <div className="p-3 space-y-2">
+            {allClasses.map(classe => {
+              const style = CLASS_STYLES[classe];
+              const isVisible = visibleClasses.has(classe);
+              const count = floodData?.features.filter(f => f.properties.classe === classe).length || 0;
+              return (
+                <label
+                  key={classe}
+                  className="flex items-center gap-2 cursor-pointer group"
+                  style={{ opacity: isVisible ? 1 : 0.5 }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={isVisible}
+                    onChange={() => toggleClass(classe)}
+                    className="w-4 h-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                  />
+                  <span
+                    className="w-5 h-5 rounded border flex-shrink-0"
+                    style={{ backgroundColor: style.fillColor, borderColor: style.color }}
+                  />
+                  <span className="text-sm text-slate-700 font-medium">{style.label}</span>
+                  <span className="ml-auto text-xs text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">{count}</span>
+                </label>
+              );
+            })}
+            <div className="pt-2 border-t border-slate-200">
+              <button
+                onClick={() => setShowFloodInfo(!showFloodInfo)}
+                className="w-full flex items-center justify-between text-xs text-teal-700 hover:underline font-medium"
+              >
+                <span>Fonte e metadados</span>
+                <Info className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {showFloodInfo && (
+          <div className="px-3 pb-3 pt-0 border-t border-slate-200 text-xs text-slate-600 space-y-1.5">
+            <p className="font-medium text-slate-900">Fonte: SGB/CPRM — Serviço Geológico do Brasil</p>
+            <p>Produto: Cartas de Suscetibilidade a Movimentos Gravitacionais de Massa e Inundações</p>
+            <p>Tema: Inundação — Município de Natividade/RJ</p>
+            <p>Metodologia: Modelagem validada por trabalho de campo (2019)</p>
+            <p>Classes: Alta (29), Média (450), Baixa (209) — Total: 688 polígonos</p>
+            <p>Coordenadas: WGS84 (EPSG:4326)</p>
+            <p className="text-amber-800 bg-amber-50 p-2 rounded border border-amber-200">
+              <strong>Limitações:</strong> Áreas baseadas em modelagem regional; não substituem estudos de detalhe locais. 
+              Ausência de polígono não garante ausência de risco.
+            </p>
+          </div>
+        )}
+      </div>
+
+      <style jsx>{`
+        .custom-marker { background: transparent !important; border: none !important; }
+        .marker-inner { width: 24px; height: 24px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 14px; border: 2px solid white; box-shadow: 0 2px 6px rgba(0,0,0,0.3); }
+        .marker-inner.unmatched { border-color: #fbbf24; background: #fef3c7; }
+        .leaflet-popup-content-wrapper { border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.15); }
+        .leaflet-popup-content { margin: 8px 12px; line-height: 1.5; }
+      `}</style>
+    </div>
+  );
+}
+
+
+
+
