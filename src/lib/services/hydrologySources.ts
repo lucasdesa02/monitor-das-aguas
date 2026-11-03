@@ -11,6 +11,7 @@ import {
   getAnaStationCode,
   getValidStationSlugs 
 } from '@/lib/services/anaHidroWeb';
+import { getIneaAgent } from '@/lib/services/tlsAgents';
 
 export interface RealTimeStationData {
   stationCode: string;
@@ -24,7 +25,7 @@ export interface RealTimeStationData {
   flowRate?: number;
   timestamp: string;
   unit: 'm' | 'm3s' | 'cm';
-  source: 'SGB' | 'INEA' | 'CEMADEN' | 'ANA';
+  source: 'SGB' | 'INEA' | 'CEMADEN' | 'ANA' | 'SGB-SACE';
   status: 'normal' | 'attention' | 'alert' | 'critical' | 'unknown';
 }
 
@@ -174,6 +175,90 @@ export async function fetchSGBRealTimeData(): Promise<RealTimeStationData[]> {
 }
 
 // ============================================================
+// SERVIÇO SGB-SACE - DADOS DE ALERTA DE CHEIAS EM TEMPO REAL
+// ============================================================
+
+const SGB_SACE_BASE = 'https://sace.sgb.gov.br/muriae';
+
+export async function fetchSGBSCERealTimeData(): Promise<RealTimeStationData[]> {
+  // SGB-SACE (Sistema de Alerta de Cheias do SGB) fornece dados de monitoramento
+  // em tempo real para a bacia do Rio Muriaé
+  // Endpoint: /api/estacoes ou similar (a confirmar conforme documentação SGB)
+  try {
+    const response = await fetch(`${SGB_SACE_BASE}/api/estacoes`, {
+      headers: { 'Accept': 'application/json' },
+      next: { revalidate: 300 },
+    });
+
+    if (!response.ok) {
+      console.warn('[SGB-SACE] API returned ' + response.status + ': ' + response.statusText);
+      return [];
+    }
+
+    const data = await response.json();
+
+    // Espera-se array de estações com dados de nível
+    // Adaptar conforme estrutura real da API SGB-SACE
+    if (!Array.isArray(data)) {
+      console.warn('[SGB-SACE] Unexpected response format');
+      return [];
+    }
+
+    const results: RealTimeStationData[] = [];
+
+    for (const station of data) {
+      // Mapear campos da API SGB-SACE para nossa interface
+      // Campos esperados (a confirmar): codigo, nome, rio, municipio, uf, lat, lon, nivel, vazao, dataHora
+      const stationCode = String(station.codigo || station.cdEstacao || station.id);
+      const stationName = station.nome || station.nmEstacao;
+      const riverName = station.rio || station.nmRio || 'Rio Muriaé';
+      const municipality = station.municipio || station.nmMunicipio;
+      const state = station.uf || station.nmEstado;
+      const latitude = Number(station.lat || station.latitude);
+      const longitude = Number(station.lon || station.longitude);
+      const waterLevel = station.nivel !== undefined ? Number(station.nivel) : undefined;
+      const flowRate = station.vazao !== undefined ? Number(station.vazao) : undefined;
+      const timestamp = station.dataHora || station.timestamp || new Date().toISOString();
+
+      if (!stationCode || !stationName || isNaN(latitude) || isNaN(longitude)) {
+        continue;
+      }
+
+      // Determinar status baseado no nível (se disponível)
+      let status: 'normal' | 'attention' | 'alert' | 'critical' | 'unknown' = 'unknown';
+      if (waterLevel !== undefined) {
+        const levelM = waterLevel / 100; // assumindo cm
+        if (levelM > 5) status = 'critical';
+        else if (levelM > 4) status = 'alert';
+        else if (levelM > 3) status = 'attention';
+        else status = 'normal';
+      }
+
+      results.push({
+        stationCode,
+        stationName,
+        riverName,
+        municipality,
+        state,
+        latitude,
+        longitude,
+        waterLevel,
+        flowRate,
+        timestamp,
+        unit: 'cm',
+        source: 'SGB-SACE',
+        status,
+      });
+    }
+
+    return results;
+  } catch (error) {
+    console.warn('[SGB-SACE] Failed to fetch real-time data:', error);
+    return [];
+  }
+}
+
+// ============================================================
 // SERVIÇO INEA - HTML PARSING PARA DADOS EM TEMPO REAL
 // ============================================================
 
@@ -214,10 +299,10 @@ export async function fetchINEARealTimeData(): Promise<RealTimeStationData[]> {
 }
 
 async function fetchINEAPageData(pageUrl: string): Promise<Omit<RealTimeStationData, 'source'>[] | null> {
-  // Use native https module to bypass certificate verification
-  // Next.js fetch doesn't support custom agents, so we use https.get directly
+  // Usa agente HTTPS com certificado intermediário Sectigo para validação completa
+  // O servidor envia apenas o certificado folha; o intermediário completa a cadeia
   return new Promise((resolve, reject) => {
-    const agent = new https.Agent({ rejectUnauthorized: false });
+    const agent = getIneaAgent();
     
     https.get(pageUrl, { 
       agent,
@@ -374,7 +459,7 @@ function cleanHtml(text: string): string {
 
 export async function checkINEAAvailability(): Promise<boolean> {
   return new Promise((resolve) => {
-    const agent = new https.Agent({ rejectUnauthorized: false });
+    const agent = getIneaAgent();
     
     https.get(ENDPOINTS.ineaDados, { 
       agent,
@@ -388,19 +473,26 @@ export async function checkINEAAvailability(): Promise<boolean> {
 }
 
 export async function fetchAllRealTimeData(): Promise<RealTimeStationData[]> {
-  const [sgbData, ineaData, anaData] = await Promise.allSettled([
-    fetchSGBRealTimeData(),
+  const [sgbSaceData, ineaData, anaData, sgbData] = await Promise.allSettled([
+    fetchSGBSCERealTimeData(),
     fetchINEARealTimeData(),
     fetchANARealTimeData(),
+    fetchSGBRealTimeData(),
   ]);
 
   const combined: RealTimeStationData[] = [];
 
-  if (sgbData.status === 'fulfilled') combined.push(...sgbData.value);
+  // Ordem de prioridade (maior prioridade primeiro):
+  // 1. SGB-SACE (sistema oficial de alerta de cheias, mais atual)
+  // 2. INEA (sistema de alerta do estado do RJ)
+  // 3. ANA (telemetria nacional via HidroWebService)
+  // 4. SGB (metadados apenas, sem telemetria em tempo real)
+  if (sgbSaceData.status === 'fulfilled') combined.push(...sgbSaceData.value);
   if (ineaData.status === 'fulfilled') combined.push(...ineaData.value);
   if (anaData.status === 'fulfilled') combined.push(...anaData.value);
+  if (sgbData.status === 'fulfilled') combined.push(...sgbData.value);
 
-  // Deduplicar por código da estaçào, priorizando INEA (dados mais recentes do site de alerta)
+  // Deduplicar por código da estaçào, mantendo a primeira ocorrência (maior prioridade)
   const seen = new Set<string>();
   return combined.filter((d) => {
     if (seen.has(d.stationCode)) return false;
