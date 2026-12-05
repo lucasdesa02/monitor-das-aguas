@@ -284,21 +284,26 @@ export async function fetchINEARainfallData(): Promise<INEADataPoint[]> {
 }
 
 async function fetchINEAPageData(pageUrl: string): Promise<Omit<RealTimeStationData, 'source'>[] | null> {
-  // Usa agente HTTPS com certificado intermediário Sectigo para validação completa
-  // O servidor envia apenas o certificado folha; o intermediário completa a cadeia
   return new Promise((resolve, reject) => {
     const agent = getIneaAgent();
+    // Timeout de 20s para a requisição inteira (não apenas idle socket)
+    let req: import('http').ClientRequest;
+    const timer = setTimeout(() => {
+      req?.destroy();
+      reject(new Error('INEA fetch timeout (20s)'));
+    }, 20000);
 
-    https.get(pageUrl, {
+    req = https.get(pageUrl, {
       agent,
       headers: {
         'Accept': 'text/html,application/xhtml+xml',
         'User-Agent': 'Mozilla/5.0 (compatible; MonitorDasAguas/1.0)',
       }
-    }, (res: NodeJS.ReadableStream) => {
+    }, (res: import('http').IncomingMessage) => {
       let data = '';
       res.on('data', (chunk: Buffer | string) => { data += chunk.toString(); });
       res.on('end', () => {
+        clearTimeout(timer);
         try {
           const parsed = parseINEARegionalHTML(data);
           resolve(parsed);
@@ -306,7 +311,13 @@ async function fetchINEAPageData(pageUrl: string): Promise<Omit<RealTimeStationD
           reject(error);
         }
       });
-    }).on('error', (error: Error) => {
+      res.on('error', (error: Error) => {
+        clearTimeout(timer);
+        reject(error);
+      });
+    });
+    req.on('error', (error: Error) => {
+      clearTimeout(timer);
       reject(error);
     });
   });
@@ -315,17 +326,23 @@ async function fetchINEAPageData(pageUrl: string): Promise<Omit<RealTimeStationD
 async function fetchINEAPageDataWithRainfall(pageUrl: string): Promise<INEADataPoint[] | null> {
   return new Promise((resolve, reject) => {
     const agent = getIneaAgent();
+    let req: import('http').ClientRequest;
+    const timer = setTimeout(() => {
+      req?.destroy();
+      reject(new Error('INEA fetch timeout (20s)'));
+    }, 20000);
 
-    https.get(pageUrl, {
+    req = https.get(pageUrl, {
       agent,
       headers: {
         'Accept': 'text/html,application/xhtml+xml',
         'User-Agent': 'Mozilla/5.0 (compatible; MonitorDasAguas/1.0)',
       }
-    }, (res: NodeJS.ReadableStream) => {
+    }, (res: import('http').IncomingMessage) => {
       let data = '';
       res.on('data', (chunk: Buffer | string) => { data += chunk.toString(); });
       res.on('end', () => {
+        clearTimeout(timer);
         try {
           const parsed = parseINEARegionalHTMLWithRainfall(data);
           resolve(parsed);
@@ -333,7 +350,13 @@ async function fetchINEAPageDataWithRainfall(pageUrl: string): Promise<INEADataP
           reject(error);
         }
       });
-    }).on('error', (error: Error) => {
+      res.on('error', (error: Error) => {
+        clearTimeout(timer);
+        reject(error);
+      });
+    });
+    req.on('error', (error: Error) => {
+      clearTimeout(timer);
       reject(error);
     });
   });
