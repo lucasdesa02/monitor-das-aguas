@@ -51,7 +51,27 @@ export async function GET() {
       htmlPreview: html.slice(0, 300),
     };
   } catch (e) {
-    results.inea = { error: String(e), type: (e as NodeJS.ErrnoException)?.code };
+    const err = e as Error & { cause?: { code?: string; message?: string } };
+    results.inea = { error: err.message, cause_code: err.cause?.code, cause_msg: err.cause?.message };
+  }
+
+  // Teste 2b: INEA via vercel.json proxy (Cloudflare CDN) — apenas em producao
+  if (process.env.VERCEL_URL) {
+    try {
+      const proxyUrl = `https://${process.env.VERCEL_URL}/inea-proxy`;
+      const r = await fetch(proxyUrl, {
+        signal: AbortSignal.timeout(20000),
+        headers: { 'Accept': 'text/html', 'Cache-Control': 'no-cache' },
+      });
+      const html = await r.text();
+      const hasNatividade = html.includes('Natividade') || html.includes('NATIVIDADE');
+      results.inea_via_proxy = { ok: r.ok, status: r.status, htmlLength: html.length, hasNatividade, proxyUrl };
+    } catch (e) {
+      const err = e as Error & { cause?: { code?: string } };
+      results.inea_via_proxy = { error: String(e), cause_code: err.cause?.code };
+    }
+  } else {
+    results.inea_via_proxy = { skipped: 'VERCEL_URL nao definido (desenvolvimento local)' };
   }
 
   // Teste 3: ANA HidroWebService para Natividade (se credenciais disponíveis)

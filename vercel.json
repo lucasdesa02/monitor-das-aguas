@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    {
+      "source": "/inea-proxy",
+      "destination": "https://alertadecheias.inea.rj.gov.br/dados/baixo_paraiba_do_sul_e_itabapoana.php"
+    }
+  ]
+}

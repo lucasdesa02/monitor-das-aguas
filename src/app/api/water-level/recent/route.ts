@@ -3,10 +3,10 @@ import {
   fetchAnaFullSeries,
   NormalizedWaterLevelPoint,
 } from '@/lib/services/anaHidroWeb';
-import { fetchINEARealTimeData } from '@/lib/services/hydrologySources';
 import { getCurrentThresholdLevel } from '@/lib/hydrology/riverThresholds';
 import { fetchSnirhSeries } from '@/lib/services/snirh';
 import { pushHistory, getHistory, HistoricalPoint } from '@/lib/services/serverReadingHistory';
+import { fetchINEARealTimeData } from '@/lib/services/hydrologySources';
 
 export const maxDuration = 60;
 
@@ -81,41 +81,36 @@ export async function GET(request: Request) {
       console.warn(`[water-level/recent] ANA falhou para ${stationSlug}:`, anaErr);
     }
 
-    // 2. Para estações INEA, tenta complementar com leitura mais recente do scraping
+    // 2. Para estações INEA, busca leitura em tempo real via hydrologySources
+    // fetchINEARealTimeData usa vercel.json proxy (/inea-proxy) em produção (Cloudflare CDN)
+    // e undici direto em desenvolvimento local.
     if (INEA_STATIONS.has(stationSlug)) {
       try {
         const ineaData = await fetchINEARealTimeData();
         const inea = ineaData.find(d => d.stationCode === String(stationCode));
-        if (inea?.waterLevel !== undefined) {
+        if (inea?.waterLevel != null) {
           ineaLatest = { waterLevel: inea.waterLevel, timestamp: inea.timestamp, status: inea.status };
+          const ineaPoint: NormalizedWaterLevelPoint = {
+            stationCode: String(stationCode),
+            observedAt: inea.timestamp,
+            updatedAt: new Date().toISOString(),
+            valueCm: Math.round(inea.waterLevel * 100),
+            quality: 'good',
+            provenance: 'official',
+          };
           if (series.length > 0) {
             const lastAnaTime = new Date(series[series.length - 1].observedAt).getTime();
             const ineaTime = new Date(inea.timestamp).getTime();
             if (ineaTime > lastAnaTime + 5 * 60 * 1000) {
-              series.push({
-                stationCode: String(stationCode),
-                observedAt: inea.timestamp,
-                updatedAt: new Date().toISOString(),
-                valueCm: Math.round(inea.waterLevel * 100),
-                quality: 'good',
-                provenance: 'official',
-              });
+              series.push(ineaPoint);
             }
           } else {
-            // ANA não retornou nada — começa com ponto INEA como âncora recente
-            series = [{
-              stationCode: String(stationCode),
-              observedAt: inea.timestamp,
-              updatedAt: new Date().toISOString(),
-              valueCm: Math.round(inea.waterLevel * 100),
-              quality: 'good',
-              provenance: 'official',
-            }];
+            series = [ineaPoint];
             seriesSource = 'INEA Alerta de Cheias';
           }
         }
       } catch {
-        // INEA scraping opcional
+        // INEA opcional — falha silenciosa
       }
     }
 

@@ -288,17 +288,33 @@ export async function fetchINEARainfallData(): Promise<INEADataPoint[]> {
 const ineaTlsAgent = new UndiciAgent({ connect: { rejectUnauthorized: false } });
 
 async function fetchINEAHtml(pageUrl: string): Promise<string> {
+  const headers = {
+    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+    'Referer': 'https://alertadecheias.inea.rj.gov.br/',
+    'Accept-Language': 'pt-BR,pt;q=0.9',
+  };
+
+  // Em producao no Vercel: proxy via CDN Cloudflare para bypassar bloqueio de IP AWS.
+  // /inea-proxy e um rewrite no vercel.json que faz a requisicao sair dos servidores
+  // Cloudflare (nao AWS), contornando o firewall do INEA.
+  const vercelUrl = process.env.VERCEL_URL;
+  if (vercelUrl) {
+    const proxyUrl = `https://${vercelUrl}/inea-proxy`;
+    const res = await fetch(proxyUrl, {
+      signal: AbortSignal.timeout(25000),
+      headers: { 'Accept': 'text/html', 'Cache-Control': 'no-cache' },
+    });
+    if (!res.ok) throw new Error(`INEA proxy HTTP ${res.status}`);
+    return res.text();
+  }
+
+  // Desenvolvimento local: undici com TLS permissivo (INEA nao envia cert intermediario Sectigo)
   const res = await undiciFetch(pageUrl, {
     dispatcher: ineaTlsAgent,
     signal: AbortSignal.timeout(20000),
-    headers: {
-      'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-      'Referer': 'https://alertadecheias.inea.rj.gov.br/',
-      'Accept-Language': 'pt-BR,pt;q=0.9',
-    },
+    headers,
   });
-
   if (!res.ok) throw new Error(`INEA HTTP ${res.status}`);
   return res.text();
 }
