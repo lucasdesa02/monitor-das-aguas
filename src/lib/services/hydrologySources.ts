@@ -1,6 +1,7 @@
 ﻿// src/lib/services/hydrologySources.ts
 // Serviços para buscar dados hidrológicos de fontes públicas (SGB, INEA, etc.)
 
+import { Agent as UndiciAgent, fetch as undiciFetch } from 'undici';
 import { Station } from '@/types/hydrology';
 import { FloodEventProperties, FloodEventFeature } from '@/lib/services/floodEvents';
 import { NatividadeFloodProperties } from '@/lib/services/natividadeFlood';
@@ -281,20 +282,14 @@ export async function fetchINEARainfallData(): Promise<INEADataPoint[]> {
   return results;
 }
 
+// Agente undici com TLS permissivo apenas para o host INEA.
+// O servidor alertadecheias.inea.rj.gov.br não envia certificado intermediário
+// Sectigo, causando falha de validação em Node.js >=18 com o módulo https legado.
+const ineaTlsAgent = new UndiciAgent({ connect: { rejectUnauthorized: false } });
+
 async function fetchINEAHtml(pageUrl: string): Promise<string> {
-  // O servidor INEA não envia o certificado intermediário Sectigo, causando
-  // falha TLS em Node.js >=18. Usamos undici (módulo nativo do Node.js 18+)
-  // com connect.rejectUnauthorized=false apenas para este host.
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { Agent, fetch: undiciFetch } = require('undici') as {
-    Agent: new (opts: { connect: { rejectUnauthorized: boolean } }) => unknown;
-    fetch: (url: string, init?: Record<string, unknown>) => Promise<{ ok: boolean; status: number; text: () => Promise<string> }>;
-  };
-
-  const dispatcher = new Agent({ connect: { rejectUnauthorized: false } });
-
   const res = await undiciFetch(pageUrl, {
-    dispatcher,
+    dispatcher: ineaTlsAgent,
     signal: AbortSignal.timeout(20000),
     headers: {
       'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
