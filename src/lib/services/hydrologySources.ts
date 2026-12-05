@@ -315,27 +315,24 @@ async function fetchINEAHtml(pageUrl: string): Promise<string> {
       errors.push(`allorigins: ${(e as Error).message}`);
     }
 
-    // Estrategia 2: middleware.ts rodando na edge Cloudflare (/inea-data)
+    // Estrategia 2: corsproxy.io — proxy externo alternativo ao allorigins
     try {
-      const vercelUrl = process.env.VERCEL_URL!;
-      const r = await fetch(`https://${vercelUrl}/inea-data`, {
-        signal: AbortSignal.timeout(20000),
-        headers: { 'Accept': 'text/html' },
-      });
+      const proxyUrl2 = `https://corsproxy.io/?url=${encodeURIComponent(pageUrl)}`;
+      const r = await fetch(proxyUrl2, { signal: AbortSignal.timeout(15000) });
       if (r.ok) {
         const html = await r.text();
         if (html.includes('<tr') && html.length > 1000) return html;
-        errors.push(`middleware: html vazio ou invalido (${html.length} chars, preview: ${html.slice(0,100)})`);
+        errors.push(`corsproxy: html invalido (${html.length} chars)`);
       } else {
-        errors.push(`middleware: HTTP ${r.status}`);
+        errors.push(`corsproxy: HTTP ${r.status}`);
       }
     } catch (e) {
-      errors.push(`middleware: ${(e as Error).message}`);
+      errors.push(`corsproxy: ${(e as Error).message}`);
     }
 
-    // Estrategia 3: fetch nativo direto ao INEA (ultima tentativa)
+    // Estrategia 3: fetch nativo direto ao INEA — INEA aceita TCP mas demora para responder
     try {
-      const r = await fetch(pageUrl, { signal: AbortSignal.timeout(10000), headers: browserHeaders });
+      const r = await fetch(pageUrl, { signal: AbortSignal.timeout(28000), headers: browserHeaders });
       if (r.ok) return r.text();
       errors.push(`direto: HTTP ${r.status}`);
     } catch (e) {
