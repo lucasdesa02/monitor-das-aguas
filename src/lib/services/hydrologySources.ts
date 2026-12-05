@@ -288,37 +288,69 @@ export async function fetchINEARainfallData(): Promise<INEADataPoint[]> {
 const ineaTlsAgent = new UndiciAgent({ connect: { rejectUnauthorized: false } });
 
 async function fetchINEAHtml(pageUrl: string): Promise<string> {
-  const headers = {
+  const browserHeaders = {
     'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
     'Referer': 'https://alertadecheias.inea.rj.gov.br/',
     'Accept-Language': 'pt-BR,pt;q=0.9',
   };
 
-  // Em producao no Vercel: proxy via CDN Cloudflare para bypassar bloqueio de IP AWS.
-  // /inea-proxy e um rewrite no vercel.json que faz a requisicao sair dos servidores
-  // Cloudflare (nao AWS), contornando o firewall do INEA.
-  const vercelUrl = process.env.VERCEL_URL;
-  if (vercelUrl) {
-    // /inea-data e interceptado pelo middleware.ts (Cloudflare edge), que busca o INEA
-    // com headers corretos a partir de IPs Cloudflare (nao AWS).
-    const middlewareUrl = `https://${vercelUrl}/inea-data`;
-    const res = await fetch(middlewareUrl, {
-      signal: AbortSignal.timeout(25000),
-      headers: { 'Accept': 'text/html' },
-    });
-    if (!res.ok) {
-      const errText = await res.text().catch(() => '');
-      throw new Error(`INEA edge proxy ${res.status}: ${errText.slice(0, 200)}`);
+  const isVercel = !!process.env.VERCEL_URL;
+
+  if (isVercel) {
+    const errors: string[] = [];
+
+    // Estrategia 1: api.allorigins.win — proxy externo com IP proprio (nao AWS/Cloudflare)
+    try {
+      const proxyUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent(pageUrl)}`;
+      const r = await fetch(proxyUrl, { signal: AbortSignal.timeout(15000) });
+      if (r.ok) {
+        const html = await r.text();
+        if (html.includes('<tr') && html.length > 1000) return html;
+        errors.push(`allorigins: html vazio ou invalido (${html.length} chars)`);
+      } else {
+        errors.push(`allorigins: HTTP ${r.status}`);
+      }
+    } catch (e) {
+      errors.push(`allorigins: ${(e as Error).message}`);
     }
-    return res.text();
+
+    // Estrategia 2: middleware.ts rodando na edge Cloudflare (/inea-data)
+    try {
+      const vercelUrl = process.env.VERCEL_URL!;
+      const r = await fetch(`https://${vercelUrl}/inea-data`, {
+        signal: AbortSignal.timeout(20000),
+        headers: { 'Accept': 'text/html' },
+      });
+      if (r.ok) {
+        const html = await r.text();
+        if (html.includes('<tr') && html.length > 1000) return html;
+        errors.push(`middleware: html vazio ou invalido (${html.length} chars, preview: ${html.slice(0,100)})`);
+      } else {
+        errors.push(`middleware: HTTP ${r.status}`);
+      }
+    } catch (e) {
+      errors.push(`middleware: ${(e as Error).message}`);
+    }
+
+    // Estrategia 3: fetch nativo direto ao INEA (ultima tentativa)
+    try {
+      const r = await fetch(pageUrl, { signal: AbortSignal.timeout(10000), headers: browserHeaders });
+      if (r.ok) return r.text();
+      errors.push(`direto: HTTP ${r.status}`);
+    } catch (e) {
+      const err = e as Error & { cause?: { code?: string } };
+      errors.push(`direto: ${err.message} (cause: ${err.cause?.code ?? '?'})`);
+    }
+
+    throw new Error(`INEA inacessivel do Vercel. Tentativas: ${errors.join(' | ')}`);
   }
 
   // Desenvolvimento local: undici com TLS permissivo (INEA nao envia cert intermediario Sectigo)
   const res = await undiciFetch(pageUrl, {
     dispatcher: ineaTlsAgent,
     signal: AbortSignal.timeout(20000),
-    headers,
+    headers: browserHeaders,
   });
   if (!res.ok) throw new Error(`INEA HTTP ${res.status}`);
   return res.text();

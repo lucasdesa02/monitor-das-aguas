@@ -63,6 +63,7 @@ export async function GET(request: Request) {
     let seriesSource = 'ANA HidroWebService';
     let seriesEndpoint: 'hidrosat' | 'adotada' | null = null;
     let ineaLatest: { waterLevel: number; timestamp: string; status: string } | null = null;
+    let ineaError: string | null = null;
 
     // 1. Busca série histórica via ANA (Hidrosat → Adotada)
     try {
@@ -109,8 +110,12 @@ export async function GET(request: Request) {
             seriesSource = 'INEA Alerta de Cheias';
           }
         }
-      } catch {
-        // INEA opcional — falha silenciosa
+      } catch (ineaErr) {
+        const msg = ineaErr instanceof Error ? ineaErr.message : String(ineaErr);
+        console.error('[water-level/recent] INEA falhou:', msg);
+        // Guardamos o erro para incluir na resposta (diagnostico)
+        // Tratado como opcional: nao bloqueia resposta com dados ANA/SNIRH
+        ineaError = msg;
       }
     }
 
@@ -204,6 +209,7 @@ export async function GET(request: Request) {
       observedAt: latest.observedAt,
       fetchedAt: new Date().toISOString(),
       note: `${series.length} leituras de ${formatDate(startDate)} a ${formatDate(endDate)}. Última: ${latestLevelM.toFixed(2)}m (${latest.observedAt}).`,
+      ineaError: ineaError ?? undefined,
     }, {
       headers: { 'Cache-Control': 'public, max-age=300, stale-while-revalidate=600' },
     });
