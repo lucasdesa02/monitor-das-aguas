@@ -26,10 +26,12 @@ export function publicWindow(rows: CurrentReading[], start: number, end: number)
   return rows.filter(r => r.published && Number.isFinite(r.time) && r.time >= start && r.time <= end && counts.get(r.time) === 1 && (r.value === null || Number.isFinite(r.value))).sort((a,b) => a.time-b.time);
 }
 
-export function variation(rows: CurrentReading[], hours: number, intervalMs: number | null) {
-  if (!intervalMs || !rows.length) return null;
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export function variation(rows: CurrentReading[], hours: number, _intervalMs?: number | null) {
+  if (!rows.length) return null;
   const last = rows.at(-1)!;
-  const part = rows.filter(r => r.time >= last.time - hours * 3600000 && r.value !== null);
+  const cutoff = last.time - hours * 3600000;
+  const part = rows.filter(r => r.time >= cutoff && r.value !== null && Number.isFinite(r.time));
   if (part.length < 2) return null;
   const delta = last.value! - part[0].value!;
   return { delta, rate: delta / hours, trend: delta > 0 ? 'Subida' : delta < 0 ? 'Descida' : 'Estável' };

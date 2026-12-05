@@ -1,12 +1,11 @@
 import { NextResponse } from 'next/server';
 import {
   fetchAnaFullSeries,
-  getAnaStationCode,
   NormalizedWaterLevelPoint,
 } from '@/lib/services/anaHidroWeb';
 import { fetchINEARealTimeData } from '@/lib/services/hydrologySources';
-import { mapMonitorStatus } from '@/lib/services/hydrologySources';
 import { getCurrentThresholdLevel } from '@/lib/hydrology/riverThresholds';
+import { fetchSnirhStation } from '@/lib/services/snirh';
 
 export const maxDuration = 60;
 
@@ -122,6 +121,26 @@ export async function GET(request: Request) {
         }
       } catch {
         // INEA scraping opcional, não bloqueia
+      }
+    }
+
+    // 3. Para TODAS as estações: se ANA e INEA falharam, tenta SNIRH OWS como fallback (1 ponto)
+    if (series.length === 0) {
+      try {
+        const snirh = await fetchSnirhStation(stationCode);
+        if (snirh?.waterLevelCm !== null && snirh) {
+          series = [{
+            stationCode: String(stationCode),
+            observedAt: snirh.observedAt,
+            updatedAt: new Date().toISOString(),
+            valueCm: snirh.waterLevelCm!,
+            quality: 'good',
+            provenance: 'official',
+          }];
+          seriesSource = `SNIRH OWS — ${snirh.stationName}`;
+        }
+      } catch {
+        // SNIRH fallback opcional
       }
     }
 

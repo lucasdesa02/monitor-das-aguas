@@ -119,21 +119,8 @@ function buildSeriesUrl(stationCode: number, filterType: 'DATA_LEITURA' | 'DATA_
   return `${ANA_ADOTADA_URL}?${params.toString()}`;
 }
 
-export async function fetchAnaTelemetricSeries(params: AnaTelemetricSeriesParams): Promise<AnaTelemetricDataPointRaw[]> {
-  const cacheKey = getCacheKey(params.stationCode, params.startDate, params.endDate, params.filterType ?? 'DATA_LEITURA');
-  
-  // Verificar cache primeiro
-  const cachedData = getCachedTelemetricData(cacheKey);
-  if (cachedData) {
-    console.log(`[ANA] Cache hit for ${params.stationCode}`);
-    return cachedData;
-  }
-
+async function doFetchAnaSeries(url: string): Promise<AnaTelemetricDataPointRaw[]> {
   const token = await getAnaToken();
-  const daysDiff = Math.ceil((new Date(params.endDate).getTime() - new Date(params.startDate).getTime()) / (1000 * 60 * 60 * 24));
-  const rangeInterval = getRangeInterval(Math.max(1, daysDiff));
-  const url = buildSeriesUrl(params.stationCode, params.filterType ?? 'DATA_LEITURA', rangeInterval);
-
   const response = await fetch(url, {
     headers: { 'Authorization': `Bearer ${token}`, 'Accept': 'application/json' },
     signal: AbortSignal.timeout(30000),
@@ -141,8 +128,19 @@ export async function fetchAnaTelemetricSeries(params: AnaTelemetricSeriesParams
 
   if (!response.ok) {
     if (response.status === 401) {
+      // Token inválido — invalida cache e tenta uma vez com token fresco
       cachedToken = null;
-      throw new Error('ANA token expirado ou inválido');
+      const freshToken = await getAnaToken();
+      const retry = await fetch(url, {
+        headers: { 'Authorization': `Bearer ${freshToken}`, 'Accept': 'application/json' },
+        signal: AbortSignal.timeout(30000),
+      });
+      if (!retry.ok) throw new Error(`ANA series fetch failed after retry: ${retry.status} ${retry.statusText}`);
+      const retryData = await retry.json() as AnaTelemetricSeriesResponse;
+      if (retryData.code !== 200 && retryData.code !== 201) {
+        throw new Error(`ANA API error (retry): ${retryData.message} (code ${retryData.code})`);
+      }
+      return retryData.items || [];
     }
     throw new Error(`ANA series fetch failed: ${response.status} ${response.statusText}`);
   }
@@ -151,13 +149,25 @@ export async function fetchAnaTelemetricSeries(params: AnaTelemetricSeriesParams
   if (data.code !== 200 && data.code !== 201) {
     throw new Error(`ANA API error: ${data.message} (code ${data.code})`);
   }
-  
-  const items = data.items || [];
-  
-  // Salvar no cache
+  return data.items || [];
+}
+
+export async function fetchAnaTelemetricSeries(params: AnaTelemetricSeriesParams): Promise<AnaTelemetricDataPointRaw[]> {
+  const cacheKey = getCacheKey(params.stationCode, params.startDate, params.endDate, params.filterType ?? 'DATA_LEITURA');
+
+  const cachedData = getCachedTelemetricData(cacheKey);
+  if (cachedData) {
+    console.log(`[ANA] Cache hit for ${params.stationCode}`);
+    return cachedData;
+  }
+
+  const daysDiff = Math.ceil((new Date(params.endDate).getTime() - new Date(params.startDate).getTime()) / (1000 * 60 * 60 * 24));
+  const rangeInterval = getRangeInterval(Math.max(1, daysDiff));
+  const url = buildSeriesUrl(params.stationCode, params.filterType ?? 'DATA_LEITURA', rangeInterval);
+
+  const items = await doFetchAnaSeries(url);
   setCachedTelemetricData(cacheKey, items);
   console.log(`[ANA] Cached data for ${params.stationCode} (${items.length} items)`);
-  
   return items;
 }
 
@@ -222,25 +232,7 @@ export async function fetchAnaHidrosatSeries(params: AnaTelemetricSeriesParams):
   const token = await getAnaToken();
   const url = buildHidrosatUrl(params.stationCode, params.startDate, params.endDate, params.filterType ?? 'DATA_LEITURA');
 
-  const response = await fetch(url, {
-    headers: { 'Authorization': `Bearer ${token}`, 'Accept': 'application/json' },
-    signal: AbortSignal.timeout(30000),
-  });
-
-  if (!response.ok) {
-    if (response.status === 401) {
-      cachedToken = null;
-      throw new Error('ANA token expirado ou inválido');
-    }
-    throw new Error(`ANA Hidrosat fetch failed: ${response.status} ${response.statusText}`);
-  }
-
-  const data = await response.json() as AnaTelemetricSeriesResponse;
-  if (data.code !== 200 && data.code !== 201) {
-    throw new Error(`ANA Hidrosat error: ${data.message} (code ${data.code})`);
-  }
-
-  const items = data.items || [];
+  const items = await doFetchAnaSeries(url);
   setCachedTelemetricData(cacheKey, items);
   console.log(`[ANA Hidrosat] Cached ${items.length} points for ${params.stationCode}`);
   return items;
