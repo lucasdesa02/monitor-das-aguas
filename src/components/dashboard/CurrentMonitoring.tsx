@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import Link from 'next/link';
 import {
   ResponsiveContainer,
   LineChart,
@@ -687,22 +686,14 @@ export function CurrentMonitoring() {
                   <BarChart2 className="w-3.5 h-3.5" />
                   Ver Gráfico
                 </button>
-                <div className="flex items-center gap-3">
-                  <Link
-                    href={`/estacoes/${mun.slug}`}
-                    className="text-slate-600 hover:text-teal-700 underline font-medium"
-                  >
-                    Cadastro
-                  </Link>
-                  <a
-                    href={mun.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-slate-600 hover:text-teal-700 inline-flex items-center gap-0.5 underline font-medium"
-                  >
-                    Fonte ↗
-                  </a>
-                </div>
+                <a
+                  href={mun.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-slate-600 hover:text-teal-700 inline-flex items-center gap-0.5 underline font-medium text-xs"
+                >
+                  Fonte ↗
+                </a>
               </div>
             </article>
           );
