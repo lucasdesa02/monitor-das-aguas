@@ -85,7 +85,12 @@ export async function fetchSnirhStation(stationCode: string | number): Promise<S
     }
 
     const json = await res.json() as SnirhResponse;
-    const item = json.items?.[0];
+    // Ordena por data descendente — SNIRH pode retornar múltiplos registros
+    // para o mesmo código (ex: Itaperuna tem registro de 2014 junto com o atual)
+    const sorted = (json.items ?? [])
+      .filter(i => i.data_ult != null)
+      .sort((a, b) => new Date(b.data_ult).getTime() - new Date(a.data_ult).getTime());
+    const item = sorted[0] ?? json.items?.[0];
     if (!item) return null;
 
     const reading: SnirhReading = {

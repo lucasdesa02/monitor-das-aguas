@@ -191,10 +191,10 @@ export function CurrentMonitoring() {
     const ageMinutes = Math.floor((now - observedTime) / 60000);
     if (ageMinutes < 0) return null;
 
-    if (ageMinutes > 480) {
+    if (ageMinutes > 720) {
       return { ageMinutes, badge: 'critical', label: 'Sem leitura recente', color: 'bg-red-100 text-red-800 border-red-300' };
     }
-    if (ageMinutes > 120) {
+    if (ageMinutes > 180) {
       return { ageMinutes, badge: 'warning', label: 'Dado atrasado', color: 'bg-yellow-100 text-yellow-800 border-yellow-300' };
     }
     return { ageMinutes, badge: null, label: null, color: null };
