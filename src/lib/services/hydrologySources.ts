@@ -1,17 +1,15 @@
 ﻿// src/lib/services/hydrologySources.ts
 // Serviços para buscar dados hidrológicos de fontes públicas (SGB, INEA, etc.)
 
-import https from 'https';
 import { Station } from '@/types/hydrology';
 import { FloodEventProperties, FloodEventFeature } from '@/lib/services/floodEvents';
 import { NatividadeFloodProperties } from '@/lib/services/natividadeFlood';
-import { 
-  fetchAnaTelemetricSeries, 
+import {
+  fetchAnaTelemetricSeries,
   normalizeWaterLevelData,
   getAnaStationCode,
-  getValidStationSlugs 
+  getValidStationSlugs
 } from '@/lib/services/anaHidroWeb';
-import { getIneaAgent } from '@/lib/services/tlsAgents';
 
 export interface RealTimeStationData {
   stationCode: string;
@@ -283,83 +281,41 @@ export async function fetchINEARainfallData(): Promise<INEADataPoint[]> {
   return results;
 }
 
-async function fetchINEAPageData(pageUrl: string): Promise<Omit<RealTimeStationData, 'source'>[] | null> {
-  return new Promise((resolve, reject) => {
-    const agent = getIneaAgent();
-    // Timeout de 20s para a requisição inteira (não apenas idle socket)
-    let req: import('http').ClientRequest;
-    const timer = setTimeout(() => {
-      req?.destroy();
-      reject(new Error('INEA fetch timeout (20s)'));
-    }, 20000);
+async function fetchINEAHtml(pageUrl: string): Promise<string> {
+  // O servidor INEA não envia o certificado intermediário Sectigo, causando
+  // falha TLS em Node.js >=18. Usamos undici (módulo nativo do Node.js 18+)
+  // com connect.rejectUnauthorized=false apenas para este host.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { Agent, fetch: undiciFetch } = require('undici') as {
+    Agent: new (opts: { connect: { rejectUnauthorized: boolean } }) => unknown;
+    fetch: (url: string, init?: Record<string, unknown>) => Promise<{ ok: boolean; status: number; text: () => Promise<string> }>;
+  };
 
-    req = https.get(pageUrl, {
-      agent,
-      headers: {
-        'Accept': 'text/html,application/xhtml+xml',
-        'User-Agent': 'Mozilla/5.0 (compatible; MonitorDasAguas/1.0)',
-      }
-    }, (res: import('http').IncomingMessage) => {
-      let data = '';
-      res.on('data', (chunk: Buffer | string) => { data += chunk.toString(); });
-      res.on('end', () => {
-        clearTimeout(timer);
-        try {
-          const parsed = parseINEARegionalHTML(data);
-          resolve(parsed);
-        } catch (error) {
-          reject(error);
-        }
-      });
-      res.on('error', (error: Error) => {
-        clearTimeout(timer);
-        reject(error);
-      });
-    });
-    req.on('error', (error: Error) => {
-      clearTimeout(timer);
-      reject(error);
-    });
+  const dispatcher = new Agent({ connect: { rejectUnauthorized: false } });
+
+  const res = await undiciFetch(pageUrl, {
+    dispatcher,
+    signal: AbortSignal.timeout(20000),
+    headers: {
+      'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+      'Referer': 'https://alertadecheias.inea.rj.gov.br/',
+      'Accept-Language': 'pt-BR,pt;q=0.9',
+    },
   });
+
+  if (!res.ok) throw new Error(`INEA HTTP ${res.status}`);
+  return res.text();
+}
+
+async function fetchINEAPageData(pageUrl: string): Promise<Omit<RealTimeStationData, 'source'>[] | null> {
+  const html = await fetchINEAHtml(pageUrl);
+  return parseINEARegionalHTML(html);
 }
 
 async function fetchINEAPageDataWithRainfall(pageUrl: string): Promise<INEADataPoint[] | null> {
-  return new Promise((resolve, reject) => {
-    const agent = getIneaAgent();
-    let req: import('http').ClientRequest;
-    const timer = setTimeout(() => {
-      req?.destroy();
-      reject(new Error('INEA fetch timeout (20s)'));
-    }, 20000);
-
-    req = https.get(pageUrl, {
-      agent,
-      headers: {
-        'Accept': 'text/html,application/xhtml+xml',
-        'User-Agent': 'Mozilla/5.0 (compatible; MonitorDasAguas/1.0)',
-      }
-    }, (res: import('http').IncomingMessage) => {
-      let data = '';
-      res.on('data', (chunk: Buffer | string) => { data += chunk.toString(); });
-      res.on('end', () => {
-        clearTimeout(timer);
-        try {
-          const parsed = parseINEARegionalHTMLWithRainfall(data);
-          resolve(parsed);
-        } catch (error) {
-          reject(error);
-        }
-      });
-      res.on('error', (error: Error) => {
-        clearTimeout(timer);
-        reject(error);
-      });
-    });
-    req.on('error', (error: Error) => {
-      clearTimeout(timer);
-      reject(error);
-    });
-  });
+  const html = await fetchINEAHtml(pageUrl);
+  return parseINEARegionalHTMLWithRainfall(html);
 }
 
 function parseINEARegionalHTML(html: string): Omit<RealTimeStationData, 'source'>[] {
@@ -566,18 +522,12 @@ function cleanHtml(text: string): string {
 }
 
 export async function checkINEAAvailability(): Promise<boolean> {
-  return new Promise((resolve) => {
-    const agent = getIneaAgent();
-    
-    https.get(ENDPOINTS.ineaDados, { 
-      agent,
-      method: 'HEAD',
-    }, (res: import('http').IncomingMessage) => {
-      resolve(res.statusCode === 200);
-    }).on('error', () => {
-      resolve(false);
-    });
-  });
+  try {
+    await fetchINEAHtml(ENDPOINTS.ineaDados);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function fetchAllRealTimeData(): Promise<RealTimeStationData[]> {
