@@ -5,7 +5,7 @@ import {
 } from '@/lib/services/anaHidroWeb';
 import { fetchINEARealTimeData } from '@/lib/services/hydrologySources';
 import { getCurrentThresholdLevel } from '@/lib/hydrology/riverThresholds';
-import { fetchSnirhStation } from '@/lib/services/snirh';
+import { fetchSnirhSeries } from '@/lib/services/snirh';
 import { pushHistory, getHistory, HistoricalPoint } from '@/lib/services/serverReadingHistory';
 
 export const maxDuration = 60;
@@ -32,7 +32,6 @@ const STATION_SLUG_TO_CODE: Record<StationSlug, number> = {
   'tombos-mg-jusante': 58933000,
 };
 
-// Estações com cobertura INEA (complementa a leitura mais recente)
 const INEA_STATIONS = new Set(['natividade-rj', 'itaperuna-rj']);
 
 const MAX_DAYS = 30;
@@ -60,11 +59,12 @@ export async function GET(request: Request) {
   const startDate = new Date(endDate.getTime() - days * 24 * 60 * 60 * 1000);
 
   try {
-    // 1. Busca série histórica via ANA (Hidrosat → Adotada)
     let series: NormalizedWaterLevelPoint[] = [];
     let seriesSource = 'ANA HidroWebService';
     let seriesEndpoint: 'hidrosat' | 'adotada' | null = null;
+    let ineaLatest: { waterLevel: number; timestamp: string; status: string } | null = null;
 
+    // 1. Busca série histórica via ANA (Hidrosat → Adotada)
     try {
       const result = await fetchAnaFullSeries({
         stationCode,
@@ -82,18 +82,12 @@ export async function GET(request: Request) {
     }
 
     // 2. Para estações INEA, tenta complementar com leitura mais recente do scraping
-    let ineaLatest: { waterLevel: number; timestamp: string; status: string } | null = null;
     if (INEA_STATIONS.has(stationSlug)) {
       try {
         const ineaData = await fetchINEARealTimeData();
         const inea = ineaData.find(d => d.stationCode === String(stationCode));
         if (inea?.waterLevel !== undefined) {
-          ineaLatest = {
-            waterLevel: inea.waterLevel,
-            timestamp: inea.timestamp,
-            status: inea.status,
-          };
-          // Se INEA tem leitura mais recente que a última da ANA, adiciona
+          ineaLatest = { waterLevel: inea.waterLevel, timestamp: inea.timestamp, status: inea.status };
           if (series.length > 0) {
             const lastAnaTime = new Date(series[series.length - 1].observedAt).getTime();
             const ineaTime = new Date(inea.timestamp).getTime();
@@ -107,8 +101,8 @@ export async function GET(request: Request) {
                 provenance: 'official',
               });
             }
-          } else if (series.length === 0) {
-            // ANA não retornou nada, usa INEA como único ponto
+          } else {
+            // ANA não retornou nada — começa com ponto INEA como âncora recente
             series = [{
               stationCode: String(stationCode),
               observedAt: inea.timestamp,
@@ -121,34 +115,49 @@ export async function GET(request: Request) {
           }
         }
       } catch {
-        // INEA scraping opcional, não bloqueia
+        // INEA scraping opcional
       }
     }
 
-    // 3. Para TODAS as estações: se ANA e INEA falharam, tenta SNIRH OWS como fallback
-    if (series.length === 0) {
+    // 3. Se a série tem poucos pontos (≤ 2), tenta SNIRH série histórica pública para enriquecer
+    // Isso cobre: (a) ANA+INEA falharam, (b) INEA retornou só 1 ponto (Itaperuna tem histórico SNIRH)
+    if (series.length <= 2) {
       try {
-        const snirh = await fetchSnirhStation(stationCode);
-        if (snirh?.waterLevelCm !== null && snirh) {
-          const freshPoint: HistoricalPoint = {
-            stationCode: String(stationCode),
-            observedAt: snirh.observedAt,
-            updatedAt: new Date().toISOString(),
-            valueCm: snirh.waterLevelCm!,
-            quality: 'good',
-            provenance: 'official',
-          };
-          // Acumula no histórico servidor — retorna série completa
-          pushHistory(stationSlug, [freshPoint]);
-          series = getHistory(stationSlug, days);
-          if (series.length === 0) series = [freshPoint]; // segurança
-          seriesSource = `SNIRH OWS — ${snirh.stationName}`;
+        const snirhSeries = await fetchSnirhSeries(stationCode, days);
+        if (snirhSeries.length > series.length) {
+          if (series.length === 0) {
+            // Nenhuma outra fonte funcionou — usa SNIRH como única
+            series = snirhSeries;
+            seriesSource = 'SNIRH OWS (Série Histórica)';
+          } else {
+            // Tem 1-2 pontos INEA — complementa com histórico SNIRH (evita duplicatas)
+            const existingTimes = new Set(series.map(p => p.observedAt));
+            const latestSeriesTime = Math.max(...series.map(p => new Date(p.observedAt).getTime()));
+            const olderSnirh = snirhSeries.filter(p =>
+              !existingTimes.has(p.observedAt) &&
+              new Date(p.observedAt).getTime() < latestSeriesTime
+            );
+            series = [...olderSnirh, ...series].sort((a, b) =>
+              new Date(a.observedAt).getTime() - new Date(b.observedAt).getTime()
+            );
+            seriesSource = `${seriesSource} + SNIRH (histórico)`;
+          }
         }
       } catch {
-        // SNIRH fallback opcional
+        // Fallback SNIRH opcional
       }
-    } else {
-      // ANA ou INEA retornaram dados — acumula também para enriquecer histórico
+    }
+
+    // 4. Se ainda vazio e tem dados anteriores no servidor (SNIRH ponto único acumulado)
+    if (series.length === 0) {
+      const history = getHistory(stationSlug, days);
+      if (history.length > 0) {
+        series = history;
+        seriesSource = 'SNIRH OWS (Histórico Acumulado)';
+      }
+    }
+
+    if (series.length > 0) {
       const pts: HistoricalPoint[] = series.map(p => ({
         stationCode: p.stationCode,
         observedAt: p.observedAt,
@@ -165,12 +174,13 @@ export async function GET(request: Request) {
         error: 'Sem leituras disponíveis — fonte indisponível',
         stationSlug,
         stationCode,
+        anaCode: stationCode,
         source: 'Indisponível',
         period: { start: formatDate(startDate), end: formatDate(endDate) },
         count: 0,
         data: [],
         fetchedAt: new Date().toISOString(),
-        note: 'Nenhum dado real disponível para este período. Configure credenciais ANA_HIDROWEB_IDENTIFIER e ANA_HIDROWEB_PASSWORD.',
+        note: 'Nenhum dado real disponível para este período.',
       }, {
         status: 503,
         headers: { 'Cache-Control': 'public, max-age=60, stale-while-revalidate=120' },
@@ -198,7 +208,7 @@ export async function GET(request: Request) {
       data: series,
       observedAt: latest.observedAt,
       fetchedAt: new Date().toISOString(),
-      note: `${series.length} leituras reais de ${formatDate(startDate)} a ${formatDate(endDate)}. Última: ${latestLevelM.toFixed(2)}m (${latest.observedAt}).`,
+      note: `${series.length} leituras de ${formatDate(startDate)} a ${formatDate(endDate)}. Última: ${latestLevelM.toFixed(2)}m (${latest.observedAt}).`,
     }, {
       headers: { 'Cache-Control': 'public, max-age=300, stale-while-revalidate=600' },
     });
@@ -215,8 +225,7 @@ export async function GET(request: Request) {
       count: 0,
       data: [],
       fetchedAt: new Date().toISOString(),
-      note: `Erro ao buscar dados reais: ${message}`,
-      hint: 'Verifique as credenciais ANA_HIDROWEB_IDENTIFIER e ANA_HIDROWEB_PASSWORD no ambiente.',
+      note: `Erro ao buscar dados: ${message}`,
     }, {
       status: 500,
       headers: { 'Cache-Control': 'public, max-age=60, stale-while-revalidate=120' },

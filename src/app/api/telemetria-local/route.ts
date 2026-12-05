@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server';
-import { fetchSnirhStation } from '@/lib/services/snirh';
+import { fetchSnirhStation, fetchSnirhSeries } from '@/lib/services/snirh';
 import { getCurrentThresholdLevel } from '@/lib/hydrology/riverThresholds';
-import { pushHistory, getHistory, HistoricalPoint } from '@/lib/services/serverReadingHistory';
 
 export const maxDuration = 30;
 
@@ -45,9 +44,16 @@ export async function GET(request: Request) {
   const startDate = new Date(endDate.getTime() - days * 24 * 60 * 60 * 1000);
 
   try {
-    const snirh = await fetchSnirhStation(stationCode);
+    // Busca série histórica + leitura atual em paralelo
+    const [snirh, snirhSeries] = await Promise.allSettled([
+      fetchSnirhStation(stationCode),
+      fetchSnirhSeries(stationCode, days),
+    ]);
 
-    if (!snirh) {
+    const latest = snirh.status === 'fulfilled' ? snirh.value : null;
+    const historicalSeries = snirhSeries.status === 'fulfilled' ? snirhSeries.value : [];
+
+    if (!latest && historicalSeries.length === 0) {
       return NextResponse.json({
         stationSlug,
         anaCode: stationCode,
@@ -66,43 +72,39 @@ export async function GET(request: Request) {
       });
     }
 
-    const hydrologicalStatus = snirh.waterLevelCm !== null
-      ? (getCurrentThresholdLevel(snirh.waterLevelCm, stationSlug) ?? 'unknown')
+    const hydrologicalStatus = latest?.waterLevelCm !== null && latest?.waterLevelCm !== undefined
+      ? (getCurrentThresholdLevel(latest.waterLevelCm, stationSlug) ?? 'unknown')
       : 'unknown';
 
-    // Acumula histórico de nível no servidor — SNIRH retorna apenas 1 ponto,
-    // mas ao acumular entre requisições construímos série suficiente para projeção.
-    let waterLevelHistory: HistoricalPoint[] = [];
-    if (snirh.waterLevelCm !== null) {
-      const freshPoint: HistoricalPoint = {
-        stationCode: String(stationCode),
-        observedAt: snirh.observedAt,
-        updatedAt: new Date().toISOString(),
-        valueCm: snirh.waterLevelCm,
-        quality: 'good',
-        provenance: 'official',
-      };
-      pushHistory(stationSlug, [freshPoint]);
-      waterLevelHistory = getHistory(stationSlug, days);
-      if (waterLevelHistory.length === 0) waterLevelHistory = [freshPoint];
-    }
+    // Série de nível: histórico do SNIRH (7d diário + 24h em 15 min)
+    const waterLevelData = historicalSeries.length > 0
+      ? historicalSeries.map(p => ({
+          stationCode: p.stationCode,
+          observedAt: p.observedAt,
+          updatedAt: p.updatedAt,
+          valueCm: p.valueCm,
+          quality: p.quality,
+          provenance: p.provenance,
+        }))
+      : [];
 
-    const waterLevelData = waterLevelHistory;
+    // Leitura mais recente de chuva e vazão (ponto único do SNIRH OWS)
+    const observedAt = latest?.observedAt ?? (waterLevelData[waterLevelData.length - 1]?.observedAt);
 
-    const rainfallData = snirh.rainfallMm !== null ? [{
+    const rainfallData = latest?.rainfallMm !== null && latest?.rainfallMm !== undefined ? [{
       stationCode: String(stationCode),
-      observedAt: snirh.observedAt,
+      observedAt: latest!.observedAt,
       updatedAt: new Date().toISOString(),
-      valueMm: snirh.rainfallMm,
+      valueMm: latest!.rainfallMm!,
       quality: 'good' as const,
       provenance: 'official' as const,
     }] : [];
 
-    const flowRateData = snirh.flowRateM3s !== null ? [{
+    const flowRateData = latest?.flowRateM3s !== null && latest?.flowRateM3s !== undefined ? [{
       stationCode: String(stationCode),
-      observedAt: snirh.observedAt,
+      observedAt: latest!.observedAt,
       updatedAt: new Date().toISOString(),
-      valueM3s: snirh.flowRateM3s,
+      valueM3s: latest!.flowRateM3s!,
       quality: 'good' as const,
       provenance: 'official' as const,
     }] : [];
@@ -110,15 +112,15 @@ export async function GET(request: Request) {
     return NextResponse.json({
       stationSlug,
       anaCode: stationCode,
-      source: `SNIRH OWS — ${snirh.stationName}`,
+      source: `SNIRH OWS — ${latest?.stationName ?? stationSlug}`,
       hydrologicalStatus,
       period: { start: formatDate(startDate), end: formatDate(endDate) },
       count: waterLevelData.length,
-      waterLevel: waterLevelData.length > 0 ? { data: waterLevelData, observedAt: snirh.observedAt } : null,
-      rainfall: rainfallData.length > 0 ? { data: rainfallData, observedAt: snirh.observedAt } : null,
-      flowRate: flowRateData.length > 0 ? { data: flowRateData, observedAt: snirh.observedAt } : null,
+      waterLevel: waterLevelData.length > 0 ? { data: waterLevelData, observedAt } : null,
+      rainfall: rainfallData.length > 0 ? { data: rainfallData, observedAt } : null,
+      flowRate: flowRateData.length > 0 ? { data: flowRateData, observedAt } : null,
       fetchedAt: new Date().toISOString(),
-      note: `Dados SNIRH OWS para ${snirh.stationName}. Nível: ${snirh.waterLevelCm ?? '—'} cm (${waterLevelData.length} ponto(s) histórico(s)), Chuva: ${snirh.rainfallMm ?? '—'} mm, Vazão: ${snirh.flowRateM3s ?? '—'} m³/s`,
+      note: `SNIRH OWS — ${waterLevelData.length} ponto(s) de nível, Chuva: ${latest?.rainfallMm ?? '—'} mm, Vazão: ${latest?.flowRateM3s ?? '—'} m³/s`,
     }, {
       headers: { 'Cache-Control': 'public, max-age=300, stale-while-revalidate=600' },
     });

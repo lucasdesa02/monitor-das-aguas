@@ -125,3 +125,112 @@ export async function fetchSnirhStations(codes: (string | number)[]): Promise<Sn
     .map(r => r.value)
     .filter((r): r is SnirhReading => r !== null);
 }
+
+// ----------------------------------------------------------------
+// Endpoints históricos SNIRH OWS (públicos, sem autenticação)
+// /estacao/24h/{code} → ~93 pontos a cada 15 min (últimas 24h)
+// /estacao/7d/{code}  → 7 pontos diários (últimos 7 dias)
+// /estacao/30d/{code} → 30 pontos diários (últimos 30 dias)
+// ----------------------------------------------------------------
+
+const SNIRH_ESTACAO_BASE = 'https://ows.snirh.gov.br/ords/servicos/hidro/estacao';
+
+interface SnirhHistoricalItem {
+  codigo: number;
+  data: string;
+  chuva: number | null;
+  nivel: number | null;
+  vazao: number | null;
+}
+
+interface SnirhHistoricalResponse {
+  items?: SnirhHistoricalItem[];
+}
+
+export interface SnirhNormalizedPoint {
+  stationCode: string;
+  observedAt: string;
+  updatedAt: string;
+  valueCm: number;
+  quality: 'good' | 'suspect' | 'bad';
+  provenance: 'official';
+}
+
+const seriesCache = new Map<string, { data: SnirhNormalizedPoint[]; expiresAt: number }>();
+const SERIES_CACHE_TTL_MS = 10 * 60 * 1000;
+
+async function fetchSnirhEndpointRaw(url: string): Promise<SnirhHistoricalItem[]> {
+  try {
+    const res = await fetch(url, {
+      headers: { 'Accept': 'application/json', 'User-Agent': 'MonitorDasAguas/1.0' },
+      signal: AbortSignal.timeout(10000),
+      next: { revalidate: 0 },
+    });
+    if (!res.ok) return [];
+    const json = await res.json() as SnirhHistoricalResponse;
+    return json.items ?? [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Busca série histórica pública do SNIRH combinando:
+ * - /24h/ → ~93 pontos a cada 15 min (últimas 24h, alta granularidade)
+ * - /7d/  → 7 pontos diários (dias anteriores à janela de 24h)
+ * Resultado: ~100 pontos cobrindo 7 dias — sem autenticação.
+ */
+export async function fetchSnirhSeries(stationCode: string | number, days = 7): Promise<SnirhNormalizedPoint[]> {
+  const code = String(stationCode);
+  const cacheKey = `series_${code}_${days}`;
+  const cached = seriesCache.get(cacheKey);
+  if (cached && Date.now() < cached.expiresAt) return cached.data;
+
+  const rangeSlug = days <= 7 ? '7d' : '30d';
+
+  const [hourlyResult, dailyResult] = await Promise.allSettled([
+    fetchSnirhEndpointRaw(`${SNIRH_ESTACAO_BASE}/24h/${code}`),
+    fetchSnirhEndpointRaw(`${SNIRH_ESTACAO_BASE}/${rangeSlug}/${code}`),
+  ]);
+
+  const hourlyItems = hourlyResult.status === 'fulfilled' ? hourlyResult.value : [];
+  const dailyItems = dailyResult.status === 'fulfilled' ? dailyResult.value : [];
+
+  const oldestHourlyMs = hourlyItems.length > 0
+    ? Math.min(...hourlyItems.map(p => new Date(p.data).getTime()))
+    : Date.now();
+  const hourlyDates = new Set(hourlyItems.map(p => p.data));
+
+  const combined: SnirhNormalizedPoint[] = [];
+
+  for (const p of dailyItems) {
+    if (p.nivel === null) continue;
+    const t = new Date(p.data).getTime();
+    if (t < oldestHourlyMs && !hourlyDates.has(p.data)) {
+      combined.push({
+        stationCode: code,
+        observedAt: p.data,
+        updatedAt: p.data,
+        valueCm: p.nivel,
+        quality: 'good',
+        provenance: 'official',
+      });
+    }
+  }
+
+  for (const p of hourlyItems) {
+    if (p.nivel === null) continue;
+    combined.push({
+      stationCode: code,
+      observedAt: p.data,
+      updatedAt: p.data,
+      valueCm: p.nivel,
+      quality: 'good',
+      provenance: 'official',
+    });
+  }
+
+  const result = combined.sort((a, b) => new Date(a.observedAt).getTime() - new Date(b.observedAt).getTime());
+  seriesCache.set(cacheKey, { data: result, expiresAt: Date.now() + SERIES_CACHE_TTL_MS });
+  return result;
+}
