@@ -25,13 +25,12 @@ export interface SnirhStationItem {
 }
 
 export interface SnirhResponse {
-  dados: {
-    items: SnirhStationItem[];
-    hasMore: boolean;
-    limit: number;
-    offset: number;
-    count: number;
-  };
+  items: SnirhStationItem[];
+  hasMore: boolean;
+  limit: number;
+  offset: number;
+  count: number;
+  links?: Array<{ rel: string; href: string }>;
 }
 
 export interface SnirhReading {
@@ -86,7 +85,7 @@ export async function fetchSnirhStation(stationCode: string | number): Promise<S
     }
 
     const json = await res.json() as SnirhResponse;
-    const item = json.dados?.items?.[0];
+    const item = json.items?.[0];
     if (!item) return null;
 
     const reading: SnirhReading = {
