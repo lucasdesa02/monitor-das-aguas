@@ -224,7 +224,7 @@ export function TimeSeriesChart({ station = 'natividade-rj', stationLabel }: Pro
                     color: '#fff',
                     fontSize: '12px',
                   }}
-                  formatter={(val: number) => [`${val} cm`, 'Nível (ANA)']}
+                  formatter={(val: unknown) => [`${val} cm`, 'Nível (ANA)']}
                   labelStyle={{ color: '#2dd4bf', fontWeight: 'bold', marginBottom: '4px' }}
                 />
                 <Area
