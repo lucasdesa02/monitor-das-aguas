@@ -366,6 +366,24 @@ async function fetchINEAPageDataWithRainfall(pageUrl: string): Promise<INEADataP
   return parseINEARegionalHTMLWithRainfall(html);
 }
 
+// Funcao exportada que propaga o erro de fetchINEAHtml para o caller.
+// Usar esta funcao no route para capturar e expor erros de INEA no JSON de resposta.
+export async function fetchINEAStationData(stationCode: string): Promise<RealTimeStationData | null> {
+  const pageUrl = INEA_REGIONAL_PAGES[stationCode];
+  if (!pageUrl) return null;
+
+  const html = await fetchINEAHtml(pageUrl); // lanca se todas as estrategias falharem
+  const pageData = parseINEARegionalHTML(html);
+
+  const station = TARGET_STATIONS.find(s => s.code === stationCode);
+  if (!station) return null;
+
+  const stationData = pageData.find(d => d.stationName === station.name);
+  if (!stationData) return null;
+
+  return { ...stationData, source: 'INEA' };
+}
+
 function parseINEARegionalHTML(html: string): Omit<RealTimeStationData, 'source'>[] {
   const results: Omit<RealTimeStationData, 'source'>[] = [];
 

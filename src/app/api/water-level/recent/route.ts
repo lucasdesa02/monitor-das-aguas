@@ -6,7 +6,7 @@ import {
 import { getCurrentThresholdLevel } from '@/lib/hydrology/riverThresholds';
 import { fetchSnirhSeries } from '@/lib/services/snirh';
 import { pushHistory, getHistory, HistoricalPoint } from '@/lib/services/serverReadingHistory';
-import { fetchINEARealTimeData } from '@/lib/services/hydrologySources';
+import { fetchINEAStationData } from '@/lib/services/hydrologySources';
 
 export const maxDuration = 60;
 
@@ -82,13 +82,11 @@ export async function GET(request: Request) {
       console.warn(`[water-level/recent] ANA falhou para ${stationSlug}:`, anaErr);
     }
 
-    // 2. Para estações INEA, busca leitura em tempo real via hydrologySources
-    // fetchINEARealTimeData usa vercel.json proxy (/inea-proxy) em produção (Cloudflare CDN)
-    // e undici direto em desenvolvimento local.
+    // 2. Para estações INEA, busca leitura em tempo real via fetchINEAStationData
+    // Erros propagados para captura e exposição no JSON de resposta (campo ineaError).
     if (INEA_STATIONS.has(stationSlug)) {
       try {
-        const ineaData = await fetchINEARealTimeData();
-        const inea = ineaData.find(d => d.stationCode === String(stationCode));
+        const inea = await fetchINEAStationData(String(stationCode));
         if (inea?.waterLevel != null) {
           ineaLatest = { waterLevel: inea.waterLevel, timestamp: inea.timestamp, status: inea.status };
           const ineaPoint: NormalizedWaterLevelPoint = {
@@ -111,11 +109,8 @@ export async function GET(request: Request) {
           }
         }
       } catch (ineaErr) {
-        const msg = ineaErr instanceof Error ? ineaErr.message : String(ineaErr);
-        console.error('[water-level/recent] INEA falhou:', msg);
-        // Guardamos o erro para incluir na resposta (diagnostico)
-        // Tratado como opcional: nao bloqueia resposta com dados ANA/SNIRH
-        ineaError = msg;
+        ineaError = ineaErr instanceof Error ? ineaErr.message : String(ineaErr);
+        console.error('[water-level/recent] INEA falhou:', ineaError);
       }
     }
 
@@ -181,6 +176,7 @@ export async function GET(request: Request) {
         data: [],
         fetchedAt: new Date().toISOString(),
         note: 'Nenhum dado real disponível para este período.',
+        ineaError: ineaError ?? undefined,
       }, {
         status: 503,
         headers: { 'Cache-Control': 'public, max-age=60, stale-while-revalidate=120' },
