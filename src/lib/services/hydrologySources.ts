@@ -300,12 +300,17 @@ async function fetchINEAHtml(pageUrl: string): Promise<string> {
   // Cloudflare (nao AWS), contornando o firewall do INEA.
   const vercelUrl = process.env.VERCEL_URL;
   if (vercelUrl) {
-    const proxyUrl = `https://${vercelUrl}/inea-proxy`;
-    const res = await fetch(proxyUrl, {
+    // /inea-data e interceptado pelo middleware.ts (Cloudflare edge), que busca o INEA
+    // com headers corretos a partir de IPs Cloudflare (nao AWS).
+    const middlewareUrl = `https://${vercelUrl}/inea-data`;
+    const res = await fetch(middlewareUrl, {
       signal: AbortSignal.timeout(25000),
-      headers: { 'Accept': 'text/html', 'Cache-Control': 'no-cache' },
+      headers: { 'Accept': 'text/html' },
     });
-    if (!res.ok) throw new Error(`INEA proxy HTTP ${res.status}`);
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(`INEA edge proxy ${res.status}: ${errText.slice(0, 200)}`);
+    }
     return res.text();
   }
 

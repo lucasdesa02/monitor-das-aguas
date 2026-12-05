@@ -74,6 +74,26 @@ export async function GET() {
     results.inea_via_proxy = { skipped: 'VERCEL_URL nao definido (desenvolvimento local)' };
   }
 
+  // Teste 2c: INEA via middleware /inea-data (Cloudflare edge) — apenas em producao
+  if (process.env.VERCEL_URL) {
+    try {
+      const middlewareUrl = `https://${process.env.VERCEL_URL}/inea-data`;
+      const r = await fetch(middlewareUrl, {
+        signal: AbortSignal.timeout(20000),
+        headers: { 'Accept': 'text/html' },
+      });
+      const html = await r.text();
+      const hasNatividade = html.includes('Natividade') || html.includes('NATIVIDADE');
+      const hasTable = html.includes('<table') || html.includes('<tr');
+      results.inea_via_middleware = { ok: r.ok, status: r.status, htmlLength: html.length, hasNatividade, hasTable, preview: html.slice(0, 300) };
+    } catch (e) {
+      const err = e as Error & { cause?: { code?: string } };
+      results.inea_via_middleware = { error: String(e), cause_code: err.cause?.code };
+    }
+  } else {
+    results.inea_via_middleware = { skipped: 'VERCEL_URL nao definido' };
+  }
+
   // Teste 3: ANA HidroWebService para Natividade (se credenciais disponíveis)
   if (process.env.ANA_HIDROWEB_IDENTIFIER && process.env.ANA_HIDROWEB_PASSWORD) {
     try {
