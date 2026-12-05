@@ -229,7 +229,6 @@ export async function fetchAnaHidrosatSeries(params: AnaTelemetricSeriesParams):
     return cachedData;
   }
 
-  const token = await getAnaToken();
   const url = buildHidrosatUrl(params.stationCode, params.startDate, params.endDate, params.filterType ?? 'DATA_LEITURA');
 
   const items = await doFetchAnaSeries(url);
