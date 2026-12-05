@@ -7,6 +7,7 @@ export interface CurrentReading {
 export const CURRENT_STATIONS = [
   { slug: 'natividade-rj', city: 'Natividade/RJ', river: 'Rio Carangola', source: 'INEA', url: 'https://alertadecheias.inea.rj.gov.br/', latitude: -21.03186, longitude: -41.99336 },
   { slug: 'porciuncula-rj', city: 'Porciúncula/RJ', river: 'Rio Carangola', source: 'ANA', url: 'https://www.ana.gov.br/hidroweb', latitude: -20.9614, longitude: -42.0378 },
+  { slug: 'divino-mg', city: 'Divino/MG', river: 'Rio Carangola', source: 'SNIRH/ANA', url: 'https://snirh.gov.br', latitude: -20.6222, longitude: -42.1428 },
   { slug: 'carangola-mg', city: 'Carangola/MG', river: 'Rio Carangola', source: 'ANA', url: 'https://www.ana.gov.br/hidroweb', latitude: -20.74, longitude: -42.0239 },
   { slug: 'tombos-mg-jusante', city: 'Tombos/MG (Jusante)', river: 'Rio Carangola', source: 'SGB-CPRM', url: 'https://www.sgb.gov.br', latitude: -20.9144, longitude: -42.0353 },
   { slug: 'itaperuna-rj', city: 'Itaperuna/RJ', river: 'Rio Muriaé', source: 'INEA', url: 'https://alertadecheias.inea.rj.gov.br/', latitude: -21.2075, longitude: -41.8922 },

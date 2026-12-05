@@ -9,6 +9,7 @@ export interface MunicipalityCoordinates {
 export const MUNICIPIOS_METEO: MunicipalityCoordinates[] = [
   { name: 'Natividade', state: 'RJ', latitude: -21.0422, longitude: -41.9728, slug: 'natividade' },
   { name: 'Porciúncula', state: 'RJ', latitude: -20.9678, longitude: -42.0411, slug: 'porciuncula' },
+  { name: 'Divino', state: 'MG', latitude: -20.6222, longitude: -42.1428, slug: 'divino' },
   { name: 'Carangola', state: 'MG', latitude: -20.7328, longitude: -42.5186, slug: 'carangola' },
 ];
 

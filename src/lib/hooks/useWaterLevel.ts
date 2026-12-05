@@ -45,12 +45,13 @@ function mergeHistory(slug: string, fresh: CurrentReading[]): CurrentReading[] {
 }
 
 // Estações prioritárias existentes (INEA + ANA + SGB)
-export const PRIORITY_STATIONS = ['natividade-rj', 'porciuncula-rj', 'carangola-mg', 'itaperuna-rj', 'patrocinio-do-muriae-mg', 'cardoso-moreira-rj'] as const;
+export const PRIORITY_STATIONS = ['natividade-rj', 'porciuncula-rj', 'divino-mg', 'carangola-mg', 'itaperuna-rj', 'patrocinio-do-muriae-mg', 'cardoso-moreira-rj'] as const;
 
 // Estações expandidas do arquivo local telemetria_detalhada_regiao.json
 export const LOCAL_TELEMETRIA_STATIONS = [
   'natividade-rj',
   'porciuncula-rj',
+  'divino-mg',
   'carangola-mg',
   'itaperuna-rj',
   'patrocinio-do-muriae-mg',

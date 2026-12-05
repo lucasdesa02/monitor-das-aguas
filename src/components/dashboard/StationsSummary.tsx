@@ -25,7 +25,7 @@ export function StationsSummary() {
         <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
           <div className="bg-slate-800 text-white px-5 py-3 flex items-center justify-between">
             <span className="font-bold text-sm">Rio Carangola</span>
-            <span className="text-xs bg-teal-600 px-2 py-0.5 rounded-full font-medium">3 estações</span>
+            <span className="text-xs bg-teal-600 px-2 py-0.5 rounded-full font-medium">4 estações</span>
           </div>
           <div className="divide-y divide-slate-100">
             {carangolaStations.map((station) => (

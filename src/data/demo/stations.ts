@@ -7,6 +7,19 @@ export const RIVERS: River[] = [
 
 export const PRELIMINARY_STATIONS: Station[] = [
   {
+    id: 'divino-mg',
+    slug: 'divino-mg',
+    code: '58924000',
+    name: 'Divino',
+    river: 'Rio Carangola',
+    municipality: 'Divino',
+    state: 'MG',
+    institution: 'Carangola Energia S.A. / ANA',
+    status: 'unavailable',
+    unit: 'cm',
+    provenance: 'experimental',
+  },
+  {
     id: 'carangola-mg',
     slug: 'carangola-mg',
     code: '58930000',

@@ -58,6 +58,7 @@ interface MunicipalityCardInfo {
 const MUNICIPALITIES_CONFIG: MunicipalityCardInfo[] = [
   { slug: 'natividade-rj', name: 'Natividade', state: 'RJ', river: 'Rio Carangola', url: 'https://alertadecheias.inea.rj.gov.br/', sourceDefault: 'INEA', anaCode: '58934500' },
   { slug: 'porciuncula-rj', name: 'Porciúncula', state: 'RJ', river: 'Rio Carangola', url: 'https://alertadecheias.inea.rj.gov.br/', sourceDefault: 'INEA/ANA', anaCode: '58934000' },
+  { slug: 'divino-mg', name: 'Divino', state: 'MG', river: 'Rio Carangola', url: 'https://snirh.gov.br', sourceDefault: 'SNIRH/ANA', anaCode: '58924000' },
   { slug: 'carangola-mg', name: 'Carangola', state: 'MG', river: 'Rio Carangola', url: 'https://sace.sgb.gov.br/muriae/', sourceDefault: 'SGB/ANA', anaCode: '58930000' },
   { slug: 'tombos-mg-jusante', name: 'Tombos', state: 'MG', river: 'Rio Carangola', url: 'https://www.sgb.gov.br', sourceDefault: 'SGB-CPRM', anaCode: '58933000' },
   { slug: 'itaperuna-rj', name: 'Itaperuna', state: 'RJ', river: 'Rio Muriaé', url: 'https://alertadecheias.inea.rj.gov.br/', sourceDefault: 'INEA/SACE', anaCode: '58940000' },
@@ -68,6 +69,7 @@ const MUNICIPALITIES_CONFIG: MunicipalityCardInfo[] = [
 const STATION_TO_METEO_KEY: Record<string, string> = {
   'natividade-rj': 'natividade',
   'porciuncula-rj': 'porciuncula',
+  'divino-mg': 'divino',
   'carangola-mg': 'carangola',
   'tombos-mg-jusante': 'tombos',
   'itaperuna-rj': 'itaperuna',

@@ -7,6 +7,7 @@ export const maxDuration = 30;
 const VALID_STATIONS = [
   'natividade-rj',
   'porciuncula-rj',
+  'divino-mg',
   'carangola-mg',
   'patrocinio-do-muriae-mg',
   'itaperuna-rj',
@@ -19,6 +20,7 @@ type StationSlug = typeof VALID_STATIONS[number];
 const STATION_SLUG_TO_CODE: Record<StationSlug, number> = {
   'natividade-rj': 58934500,
   'porciuncula-rj': 58934000,
+  'divino-mg': 58924000,
   'carangola-mg': 58930000,
   'patrocinio-do-muriae-mg': 58920000,
   'itaperuna-rj': 58940000,
