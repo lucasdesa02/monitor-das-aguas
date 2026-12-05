@@ -45,4 +45,11 @@ next-env.d.ts
 *.private.html
 /MonitorDasAguas-Privado/
 
+# Arquivos grandes de dados geoespaciais (superam limite de 100 MB do GitHub)
+public/flood_events_carangola.geojson
+data/imports/*.shp
+data/imports/*.dbf
+data/imports/*.sbx
+data/imports/*.sbn
+
 .vercel

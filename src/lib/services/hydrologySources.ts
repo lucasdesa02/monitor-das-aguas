@@ -177,90 +177,43 @@ export async function fetchSGBRealTimeData(): Promise<RealTimeStationData[]> {
 // ============================================================
 // SERVIÇO SGB-SACE - DADOS DE ALERTA DE CHEIAS EM TEMPO REAL
 // ============================================================
-
-const SGB_SACE_BASE = 'https://sace.sgb.gov.br/muriae';
+// NOTA: O SGB-SACE não expõe API JSON pública para dados em tempo real.
+// Os dados estão disponíveis apenas via páginas HTML (ex: /niveis/estacoes_mapa.php)
+// que requerem scraping. A fonte oficial para dados telemétricos destas estações
+// é a ANA HidroWeb (fetchANARealTimeData).
+// Esta função retorna array vazio para manter compatibilidade de interface.
 
 export async function fetchSGBSCERealTimeData(): Promise<RealTimeStationData[]> {
-  // SGB-SACE (Sistema de Alerta de Cheias do SGB) fornece dados de monitoramento
-  // em tempo real para a bacia do Rio Muriaé
-  // Endpoint: /api/estacoes ou similar (a confirmar conforme documentação SGB)
-  try {
-    const response = await fetch(`${SGB_SACE_BASE}/api/estacoes`, {
-      headers: { 'Accept': 'application/json' },
-      next: { revalidate: 300 },
-    });
-
-    if (!response.ok) {
-      console.warn('[SGB-SACE] API returned ' + response.status + ': ' + response.statusText);
-      return [];
-    }
-
-    const data = await response.json();
-
-    // Espera-se array de estações com dados de nível
-    // Adaptar conforme estrutura real da API SGB-SACE
-    if (!Array.isArray(data)) {
-      console.warn('[SGB-SACE] Unexpected response format');
-      return [];
-    }
-
-    const results: RealTimeStationData[] = [];
-
-    for (const station of data) {
-      // Mapear campos da API SGB-SACE para nossa interface
-      // Campos esperados (a confirmar): codigo, nome, rio, municipio, uf, lat, lon, nivel, vazao, dataHora
-      const stationCode = String(station.codigo || station.cdEstacao || station.id);
-      const stationName = station.nome || station.nmEstacao;
-      const riverName = station.rio || station.nmRio || 'Rio Muriaé';
-      const municipality = station.municipio || station.nmMunicipio;
-      const state = station.uf || station.nmEstado;
-      const latitude = Number(station.lat || station.latitude);
-      const longitude = Number(station.lon || station.longitude);
-      const waterLevel = station.nivel !== undefined ? Number(station.nivel) : undefined;
-      const flowRate = station.vazao !== undefined ? Number(station.vazao) : undefined;
-      const timestamp = station.dataHora || station.timestamp || new Date().toISOString();
-
-      if (!stationCode || !stationName || isNaN(latitude) || isNaN(longitude)) {
-        continue;
-      }
-
-      // Determinar status baseado no nível (se disponível)
-      let status: 'normal' | 'attention' | 'alert' | 'critical' | 'unknown' = 'unknown';
-      if (waterLevel !== undefined) {
-        const levelM = waterLevel / 100; // assumindo cm
-        if (levelM > 5) status = 'critical';
-        else if (levelM > 4) status = 'alert';
-        else if (levelM > 3) status = 'attention';
-        else status = 'normal';
-      }
-
-      results.push({
-        stationCode,
-        stationName,
-        riverName,
-        municipality,
-        state,
-        latitude,
-        longitude,
-        waterLevel,
-        flowRate,
-        timestamp,
-        unit: 'cm',
-        source: 'SGB-SACE',
-        status,
-      });
-    }
-
-    return results;
-  } catch (error) {
-    console.warn('[SGB-SACE] Failed to fetch real-time data:', error);
-    return [];
-  }
+  // SGB-SACE não tem endpoint JSON público.
+  // Dados reais devem vir da ANA HidroWeb (requer credenciais).
+  console.warn('[SGB-SACE] Nenhum endpoint JSON público disponível. Use ANA HidroWeb para dados telemétricos.');
+  return [];
 }
 
 // ============================================================
 // SERVIÇO INEA - HTML PARSING PARA DADOS EM TEMPO REAL
 // ============================================================
+
+export interface INEADataPoint {
+  stationCode: string;
+  stationName: string;
+  riverName: string;
+  municipality: string;
+  state: string;
+  latitude: number;
+  longitude: number;
+  waterLevel?: number;
+  rainfall1h?: number;
+  rainfall3h?: number;
+  rainfall6h?: number;
+  rainfall12h?: number;
+  rainfall24h?: number;
+  rainfall96h?: number;
+  timestamp: string;
+  unit: 'm' | 'mm';
+  status: 'normal' | 'attention' | 'alert' | 'critical' | 'unknown';
+  source: 'INEA';
+}
 
 export async function fetchINEARealTimeData(): Promise<RealTimeStationData[]> {
   const results: RealTimeStationData[] = [];
@@ -298,13 +251,45 @@ export async function fetchINEARealTimeData(): Promise<RealTimeStationData[]> {
   return results;
 }
 
+// Nova função para buscar dados de pluviometria INEA (chuva acumulada)
+export async function fetchINEARainfallData(): Promise<INEADataPoint[]> {
+  const results: INEADataPoint[] = [];
+
+  const stationsByPage: Record<string, Array<typeof TARGET_STATIONS[number]>> = {};
+  for (const station of TARGET_STATIONS) {
+    const pageUrl = INEA_REGIONAL_PAGES[station.code];
+    if (pageUrl) {
+      if (!stationsByPage[pageUrl]) stationsByPage[pageUrl] = [];
+      stationsByPage[pageUrl].push(station);
+    }
+  }
+
+  for (const [pageUrl, stations] of Object.entries(stationsByPage)) {
+    try {
+      const pageData = await fetchINEAPageDataWithRainfall(pageUrl);
+      if (pageData) {
+        for (const station of stations) {
+          const stationData = pageData.find(d => d.stationName === station.name);
+          if (stationData) {
+            results.push(stationData);
+          }
+        }
+      }
+    } catch (error) {
+      console.warn('[INEA] Failed to fetch rainfall page ' + pageUrl + ':', error);
+    }
+  }
+
+  return results;
+}
+
 async function fetchINEAPageData(pageUrl: string): Promise<Omit<RealTimeStationData, 'source'>[] | null> {
   // Usa agente HTTPS com certificado intermediário Sectigo para validação completa
   // O servidor envia apenas o certificado folha; o intermediário completa a cadeia
   return new Promise((resolve, reject) => {
     const agent = getIneaAgent();
-    
-    https.get(pageUrl, { 
+
+    https.get(pageUrl, {
       agent,
       headers: {
         'Accept': 'text/html,application/xhtml+xml',
@@ -316,6 +301,33 @@ async function fetchINEAPageData(pageUrl: string): Promise<Omit<RealTimeStationD
       res.on('end', () => {
         try {
           const parsed = parseINEARegionalHTML(data);
+          resolve(parsed);
+        } catch (error) {
+          reject(error);
+        }
+      });
+    }).on('error', (error: Error) => {
+      reject(error);
+    });
+  });
+}
+
+async function fetchINEAPageDataWithRainfall(pageUrl: string): Promise<INEADataPoint[] | null> {
+  return new Promise((resolve, reject) => {
+    const agent = getIneaAgent();
+
+    https.get(pageUrl, {
+      agent,
+      headers: {
+        'Accept': 'text/html,application/xhtml+xml',
+        'User-Agent': 'Mozilla/5.0 (compatible; MonitorDasAguas/1.0)',
+      }
+    }, (res: NodeJS.ReadableStream) => {
+      let data = '';
+      res.on('data', (chunk: Buffer | string) => { data += chunk.toString(); });
+      res.on('end', () => {
+        try {
+          const parsed = parseINEARegionalHTMLWithRainfall(data);
           resolve(parsed);
         } catch (error) {
           reject(error);
@@ -372,6 +384,79 @@ function parseINEARegionalHTML(html: string): Omit<RealTimeStationData, 'source'
           timestamp,
           unit: 'm',
           status: mapMonitorStatus(monitorStatus),
+        });
+      }
+    }
+  }
+
+  return results;
+}
+
+// Novo parser que extrai também os dados de chuva acumulada (colunas 6-11)
+function parseINEARegionalHTMLWithRainfall(html: string): INEADataPoint[] {
+  const results: INEADataPoint[] = [];
+
+  const tableRowRegex = /<tr[^>]*>([\s\S]*?)<\/tr>/gi;
+  const rows = html.match(tableRowRegex) || [];
+
+  for (const row of rows) {
+    const cellRegex = /<td[^>]*>([\s\S]*?)<\/td>/gi;
+    const cells: string[] = [];
+    let match;
+    while ((match = cellRegex.exec(row)) !== null) {
+      cells.push(cleanHtml(match[1]));
+    }
+
+    // Estrutura esperada (16+ colunas):
+    // 0: Município, 1: Rio, 2: Estação, 3: Status imagem, 4: Última leitura, 5: Status monitoramento
+    // 6: Chuva 1h, 7: Chuva 3h, 8: Chuva 6h, 9: Chuva 12h, 10: Chuva 24h, 11: Chuva 96h
+    // 12: Nível último (m), 13: Nível máximo, 14: Cota alerta, 15: Cota transbordamento
+    if (cells.length >= 16) {
+      const municipality = cells[0];
+      const river = cells[1];
+      const stationName = cells[2];
+      const lastReadingStr = cells[4];
+      const monitorStatus = cells[5];
+
+      // Chuva acumulada (mm) - colunas 6 a 11
+      const parseRain = (val: string) => {
+        const n = parseFloat(val.replace(',', '.'));
+        return isNaN(n) ? undefined : n;
+      };
+
+      const rainfall1h = parseRain(cells[6]);
+      const rainfall3h = parseRain(cells[7]);
+      const rainfall6h = parseRain(cells[8]);
+      const rainfall12h = parseRain(cells[9]);
+      const rainfall24h = parseRain(cells[10]);
+      const rainfall96h = parseRain(cells[11]);
+
+      const levelStr = cells[12];
+      const level = parseFloat(levelStr.replace(',', '.'));
+
+      if (!isNaN(level) || rainfall1h !== undefined || rainfall3h !== undefined || rainfall6h !== undefined || rainfall12h !== undefined || rainfall24h !== undefined || rainfall96h !== undefined) {
+        const stationInfo = TARGET_STATIONS.find(s => s.name === stationName);
+        const timestamp = parseBrazilianDateTime(lastReadingStr);
+
+        results.push({
+          stationCode: stationInfo?.code || 'unknown',
+          stationName,
+          riverName: river,
+          municipality,
+          state: stationInfo?.state || 'RJ',
+          latitude: stationInfo?.latitude || 0,
+          longitude: stationInfo?.longitude || 0,
+          waterLevel: isNaN(level) ? undefined : level,
+          rainfall1h,
+          rainfall3h,
+          rainfall6h,
+          rainfall12h,
+          rainfall24h,
+          rainfall96h,
+          timestamp,
+          unit: 'm',
+          status: mapMonitorStatus(monitorStatus),
+          source: 'INEA',
         });
       }
     }
@@ -474,7 +559,7 @@ export async function checkINEAAvailability(): Promise<boolean> {
 
 export async function fetchAllRealTimeData(): Promise<RealTimeStationData[]> {
   const [sgbSaceData, ineaData, anaData, sgbData] = await Promise.allSettled([
-    fetchSGBSCERealTimeData(),
+    fetchSGBSCERealTimeData(), // Retorna [] - SGB-SACE não tem API JSON pública
     fetchINEARealTimeData(),
     fetchANARealTimeData(),
     fetchSGBRealTimeData(),
@@ -483,13 +568,22 @@ export async function fetchAllRealTimeData(): Promise<RealTimeStationData[]> {
   const combined: RealTimeStationData[] = [];
 
   // Ordem de prioridade (maior prioridade primeiro):
-  // 1. SGB-SACE (sistema oficial de alerta de cheias, mais atual)
-  // 2. INEA (sistema de alerta do estado do RJ)
-  // 3. ANA (telemetria nacional via HidroWebService)
+  // 1. INEA (sistema de alerta do estado do RJ) - cobre Natividade, Itaperuna
+  // 2. ANA (telemetria nacional via HidroWebService) - cobre Carangola, Porciúncula, Patrocínio do Muriaé, Cardoso Moreira
+  // 3. SGB-SACE - sem API JSON pública (retorna vazio)
   // 4. SGB (metadados apenas, sem telemetria em tempo real)
-  if (sgbSaceData.status === 'fulfilled') combined.push(...sgbSaceData.value);
-  if (ineaData.status === 'fulfilled') combined.push(...ineaData.value);
-  if (anaData.status === 'fulfilled') combined.push(...anaData.value);
+  if (ineaData.status === 'fulfilled') {
+    const validIneaData = ineaData.value.filter(d => d.waterLevel !== undefined && d.waterLevel !== null);
+    combined.push(...validIneaData);
+  }
+  if (anaData.status === 'fulfilled') {
+    const validAnaData = anaData.value.filter(d => d.waterLevel !== undefined && d.waterLevel !== null);
+    combined.push(...validAnaData);
+  }
+  if (sgbSaceData.status === 'fulfilled') {
+    const validSgbSaceData = sgbSaceData.value.filter(d => d.waterLevel !== undefined && d.waterLevel !== null);
+    combined.push(...validSgbSaceData);
+  }
   if (sgbData.status === 'fulfilled') combined.push(...sgbData.value);
 
   // Deduplicar por código da estaçào, mantendo a primeira ocorrência (maior prioridade)
@@ -503,7 +597,16 @@ export async function fetchAllRealTimeData(): Promise<RealTimeStationData[]> {
 
 async function fetchANARealTimeData(): Promise<RealTimeStationData[]> {
   const results: RealTimeStationData[] = [];
-  
+
+  // Verificar credenciais ANA antes de tentar
+  const identifier = process.env.ANA_HIDROWEB_IDENTIFIER;
+  const password = process.env.ANA_HIDROWEB_PASSWORD;
+
+  if (!identifier || !password || identifier === 'your_identifier_here' || password === 'your_password_here') {
+    console.error('[ANA] CRÍTICO: Credenciais ANA HidroWeb não configuradas! Configure ANA_HIDROWEB_IDENTIFIER e ANA_HIDROWEB_PASSWORD no ambiente do servidor (.env.local ou variáveis de ambiente). Sem credenciais, estações MG e fronteira RJ não terão dados de nível.');
+    return results;
+  }
+
   // Mapeamento dos 4 códigos de estaçào que precisam da ANA (MG + fronteira RJ)
   const anaStations = [
     { slug: 'carangola-mg', name: 'Carangola', river: 'Rio Carangola', municipality: 'Carangola', state: 'MG', latitude: -20.8833, longitude: -42.0333 },
@@ -529,12 +632,12 @@ async function fetchANARealTimeData(): Promise<RealTimeStationData[]> {
       });
 
       const normalizedData = normalizeWaterLevelData(rawData);
-      
+
       if (normalizedData.length > 0) {
         // Pegar o último valor para determinar nível atual e status
         const latest = normalizedData[normalizedData.length - 1];
         const waterLevelM = latest.valueCm / 100; // cm para metros
-        
+
         // Determinar status baseado no nível (simplificado)
         let status: 'normal' | 'attention' | 'alert' | 'critical' | 'unknown' = 'unknown';
         if (waterLevelM > 5) status = 'critical';
@@ -559,7 +662,7 @@ async function fetchANARealTimeData(): Promise<RealTimeStationData[]> {
         });
       }
     } catch (error) {
-      console.warn(`[ANA] Failed to fetch data for ${station.slug} (${stationCode}):`, error);
+      console.error(`[ANA] Erro ao buscar dados para ${station.slug} (${stationCode}):`, error);
     }
   }
 

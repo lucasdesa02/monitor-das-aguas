@@ -4,7 +4,7 @@ import { ShieldAlert, ExternalLink, Waves } from 'lucide-react';
 
 export function Footer() {
   return (
-    <footer className="bg-slate-900 text-slate-400 border-t border-slate-800 text-sm mt-auto">
+    <footer className="bg-[#18323a] text-[#c3d2d1] border-t border-[#2d5053] text-sm mt-auto">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-8 mb-8">
           {/* Coluna 1: Identidade */}

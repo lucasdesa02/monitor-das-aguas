@@ -89,45 +89,13 @@ describe('SGB-SACE Data Source', () => {
     mockFetch.mockReset();
   });
 
-  it('fetchSGBSCERealTimeData returns correct structure on success', async () => {
-    const mockResponse = [
-      {
-        codigo: '58934500',
-        nome: 'Natividade',
-        rio: 'Rio Carangola',
-        municipio: 'Natividade',
-        uf: 'RJ',
-        lat: -21.03186,
-        lon: -41.99336,
-        nivel: 350,
-        vazao: 150,
-        dataHora: '2026-11-03T10:00:00Z',
-      },
-    ];
-
-    mockFetch.mockResolvedValueOnce({
-      ok: true,
-      json: async () => mockResponse,
-    });
-
+  it('fetchSGBSCERealTimeData returns empty array (no public JSON endpoint)', async () => {
+    // SGB-SACE não tem endpoint JSON público - a função sempre retorna []
+    // O mockFetch não deve ser chamado porque a implementação não faz fetch
     const result = await fetchSGBSCERealTimeData();
-
-    expect(result).toHaveLength(1);
-    expect(result[0]).toMatchObject({
-      stationCode: '58934500',
-      stationName: 'Natividade',
-      riverName: 'Rio Carangola',
-      municipality: 'Natividade',
-      state: 'RJ',
-      latitude: -21.03186,
-      longitude: -41.99336,
-      waterLevel: 350,
-      flowRate: 150,
-      source: 'SGB-SACE',
-      unit: 'cm',
-    });
-    expect(result[0].status).toBeDefined();
-    expect(['normal', 'attention', 'alert', 'critical', 'unknown']).toContain(result[0].status);
+    expect(result).toEqual([]);
+    // Verificar que nenhum fetch foi feito
+    expect(mockFetch).not.toHaveBeenCalled();
   });
 
   it('fetchSGBSCERealTimeData returns empty array on API error', async () => {

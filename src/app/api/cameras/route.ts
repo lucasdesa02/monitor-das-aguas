@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import type { CameraStation } from '@/types/cameraReading';
 
+export const maxDuration = 60;
+
 // Mock camera stations based on Porciúncula and other verified sources
 const CAMERA_STATIONS: CameraStation[] = [
   {
@@ -130,19 +132,19 @@ const CAMERA_STATIONS: CameraStation[] = [
     youtubeVideoId: 'ibx-7PWP7e0',
   },
   {
-    id: 'orizania-mg-carangola-yt',
-    name: 'Orizânia/MG — Rio Carangola (YouTube)',
-    municipality: 'Orizânia',
-    state: 'MG',
+    id: 'porciuncula-rj-beco-hospital-live',
+    name: 'Porciúncula/RJ — Beco do Hospital (YouTube)',
+    municipality: 'Porciúncula',
+    state: 'RJ',
     river: 'Rio Carangola',
-    latitude: -20.2611,
-    longitude: -42.0433,
+    latitude: -21.0278,
+    longitude: -41.8245,
     officialUrl: 'https://www.youtube.com/watch?v=6h-4st5uyRg',
     institution: 'YouTube (transmissão de terceiros)',
     verificationSource: 'URL do YouTube fornecida pelo usuário',
     verificationDate: new Date().toISOString().split('T')[0],
     status: 'external_link',
-    observations: 'CÂMERA CANDIDATA: Transmissão do YouTube "Orizânia/MG - Rio Carangola". Título, canal, município, disponibilidade e visibilidade da régua NÃO FORAM VERIFICADOS. Necessita validação manual antes de uso. Não afirmar que está ao vivo sem confirmação. Candidata inicial para detecção da linha d\'água.',
+    observations: 'Transmissão candidata para leitura experimental da régua no Beco do Hospital. A leitura automática depende de captura de frames, calibração validada e disponibilidade do stream.',
     youtubeVideoId: '6h-4st5uyRg',
   },
 ];

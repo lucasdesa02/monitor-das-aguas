@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseClient } from '@/lib/supabase/client';
 import { z } from 'zod';
 
+export const maxDuration = 60;
+
 const createReadingSchema = z.object({
   waterLevelMeters: z.number().min(0),
   confidence: z.number().min(0).max(1),

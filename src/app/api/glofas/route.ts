@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+export const maxDuration = 60;
+
 interface GloFasPoint {
   latitude: number;
   longitude: number;
@@ -18,7 +20,9 @@ export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const latitude = searchParams.get('latitude');
   const longitude = searchParams.get('longitude');
-  const days = searchParams.get('days') ?? '14';
+  const forecastDays = Math.min(parseInt(searchParams.get('days') ?? '14', 10), 16);
+  // past_days: histórico de vazão real medida (máx 92 dias no GloFAS/Open-Meteo)
+  const pastDays = Math.min(Math.max(parseInt(searchParams.get('past_days') ?? '0', 10), 0), 92);
 
   if (!latitude || !longitude) {
     return NextResponse.json(
@@ -32,7 +36,8 @@ export async function GET(request: NextRequest) {
     params.set('latitude', latitude);
     params.set('longitude', longitude);
     params.set('daily', 'river_discharge');
-    params.set('forecast_days', days);
+    params.set('forecast_days', String(forecastDays));
+    if (pastDays > 0) params.set('past_days', String(pastDays));
     params.set('timezone', 'America/Sao_Paulo');
 
     const url = `${GLOFAS_URL}?${params.toString()}`;
@@ -54,9 +59,28 @@ export async function GET(request: NextRequest) {
     }
 
     const json = await response.json() as GloFasPoint;
-    console.log(`[GloFAS API] Success: ${json.daily.time.length} data points`);
+    const count = json.daily.time.length;
+    console.log(`[GloFAS API] Success: ${count} data points (past_days=${pastDays}, forecast_days=${forecastDays})`);
 
-    return NextResponse.json({ data: json }, { status: 200 });
+    // Separar série histórica de previsão usando today como divisor
+    const today = new Date().toISOString().split('T')[0];
+    const historical = json.daily.time
+      .map((t, i) => ({ date: t, discharge: json.daily.river_discharge[i] }))
+      .filter(d => d.date < today);
+    const forecast = json.daily.time
+      .map((t, i) => ({ date: t, discharge: json.daily.river_discharge[i] }))
+      .filter(d => d.date >= today);
+
+    return NextResponse.json({
+      data: json,
+      historical,
+      forecast,
+      count,
+      pastDays,
+      forecastDays,
+      source: 'GloFAS via Open-Meteo (flood-api.open-meteo.com)',
+      fetchedAt: new Date().toISOString(),
+    }, { status: 200 });
   } catch (error) {
     console.error('[GloFAS API] Fetch error:', error);
     return NextResponse.json(

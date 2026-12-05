@@ -1,52 +1,197 @@
 'use client';
-import { useState, useEffect, useRef } from 'react';
-import Link from 'next/link';
-import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
-import { CURRENT_STATIONS, publicWindow, variation, withGaps, CurrentReading } from '@/lib/hydrology/currentMonitoring';
-import { useAllPriorityWaterLevels } from '@/lib/hooks/useWaterLevel';
-import { useNow } from '@/lib/hooks/useNow';
-import { AlertCircle, Clock } from 'lucide-react';
 
-interface ReadingWithAge extends CurrentReading {
-  ageMs: number;
-  trend?: 'rising' | 'falling' | 'stable';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import Link from 'next/link';
+import {
+  ResponsiveContainer,
+  LineChart,
+  Line,
+  XAxis,
+  YAxis,
+  Tooltip,
+  CartesianGrid,
+  ReferenceLine
+} from 'recharts';
+import {
+  CURRENT_STATIONS,
+  publicWindow,
+  variation,
+  withGaps,
+  CurrentReading
+} from '@/lib/hydrology/currentMonitoring';
+import {
+  useAllPriorityWaterLevels,
+  useAllLocalTelemetryWaterLevels,
+  useAllLocalTelemetryRainfall,
+  useAllLocalTelemetryFlowRate
+} from '@/lib/hooks/useWaterLevel';
+import { useNow } from '@/lib/hooks/useNow';
+import { getThresholds } from '@/lib/hydrology/riverThresholds';
+import { getOpenMeteoForecast } from '@/lib/services/openMeteoService';
+import {
+  Waves,
+  Droplets,
+  Gauge,
+  MapPin,
+  AlertTriangle,
+  CheckCircle,
+  Clock,
+  AlertCircle,
+  RefreshCw,
+  BarChart2,
+  TrendingUp,
+  TrendingDown,
+  Minus
+} from 'lucide-react';
+
+interface MunicipalityCardInfo {
+  slug: string;
+  name: string;
+  state: string;
+  river: string;
+  url: string;
+  sourceDefault: string;
+  anaCode?: string;
 }
 
-export function CurrentMonitoring() {
-  const [slug, setSlug] = useState('natividade-rj');
-  const [period, setPeriod] = useState('168');
-  const [from, setFrom] = useState('');
-  const [until, setUntil] = useState('');
-  const now = useNow(); // Atualiza a cada 30s
-  const { readings, loading, errors, sources, refetch } = useAllPriorityWaterLevels(7);
-  const station = CURRENT_STATIONS.find(s => s.slug === slug)!;
-  const mountedRef = useRef(true);
+const MUNICIPALITIES_CONFIG: MunicipalityCardInfo[] = [
+  { slug: 'natividade-rj', name: 'Natividade', state: 'RJ', river: 'Rio Carangola', url: 'https://alertadecheias.inea.rj.gov.br/', sourceDefault: 'INEA', anaCode: '58934500' },
+  { slug: 'porciuncula-rj', name: 'Porciúncula', state: 'RJ', river: 'Rio Carangola', url: 'https://alertadecheias.inea.rj.gov.br/', sourceDefault: 'INEA/ANA', anaCode: '58934000' },
+  { slug: 'carangola-mg', name: 'Carangola', state: 'MG', river: 'Rio Carangola', url: 'https://sace.sgb.gov.br/muriae/', sourceDefault: 'SGB/ANA', anaCode: '58930000' },
+  { slug: 'tombos-mg-jusante', name: 'Tombos', state: 'MG', river: 'Rio Carangola', url: 'https://www.sgb.gov.br', sourceDefault: 'SGB-CPRM', anaCode: '58933000' },
+  { slug: 'itaperuna-rj', name: 'Itaperuna', state: 'RJ', river: 'Rio Muriaé', url: 'https://alertadecheias.inea.rj.gov.br/', sourceDefault: 'INEA/SACE', anaCode: '58940000' },
+  { slug: 'patrocinio-do-muriae-mg', name: 'Patrocínio do Muriaé', state: 'MG', river: 'Rio Muriaé', url: 'https://sace.sgb.gov.br/muriae/', sourceDefault: 'SGB/ANA', anaCode: '58920000' },
+  { slug: 'cardoso-moreira-rj', name: 'Cardoso Moreira', state: 'RJ', river: 'Rio Muriaé', url: 'https://sace.sgb.gov.br/muriae/', sourceDefault: 'SGB/CPRM', anaCode: '58960000' },
+];
 
+const STATION_TO_METEO_KEY: Record<string, string> = {
+  'natividade-rj': 'natividade',
+  'porciuncula-rj': 'porciuncula',
+  'carangola-mg': 'carangola',
+  'tombos-mg-jusante': 'tombos',
+  'itaperuna-rj': 'itaperuna',
+  'patrocinio-do-muriae-mg': 'patrocinio-do-muriae',
+  'cardoso-moreira-rj': 'cardoso-moreira',
+};
+
+export function CurrentMonitoring() {
+  const [selectedSlug, setSelectedSlug] = useState<string>('natividade-rj');
+  const [period, setPeriod] = useState<string>('168');
+  const [from, setFrom] = useState<string>('');
+  const [until, setUntil] = useState<string>('');
+  const [weatherForecasts, setWeatherForecasts] = useState<Record<string, Awaited<ReturnType<typeof getOpenMeteoForecast>>>>({});
+  const now = useNow();
+  const mountedRef = useRef<boolean>(true);
+
+  // 1. Dados telemétricos prioritários (INEA + ANA + SGB)
+  const {
+    readings: priorityReadings,
+    loading: priorityLoading,
+    errors: priorityErrors,
+    sources: prioritySources,
+    refetch: refetchPriority
+  } = useAllPriorityWaterLevels(7);
+
+  // 2. Dados locais estáticos e expandidos (Nível, Chuva, Vazão)
+  const {
+    readings: localReadings,
+    loading: localLoading,
+    errors: localErrors,
+    sources: localSources,
+    refetch: refetchLocal
+  } = useAllLocalTelemetryWaterLevels(7);
+
+  const {
+    readings: localRainfallReadings,
+    loading: localRainfallLoading,
+    refetch: refetchRainfall
+  } = useAllLocalTelemetryRainfall(7);
+
+  const {
+    readings: localFlowRateReadings,
+    loading: localFlowRateLoading,
+    refetch: refetchFlowRate
+  } = useAllLocalTelemetryFlowRate(7);
+
+  // Combinar leituras de nível para gráficos e status
+  const combinedReadings = useMemo(() => {
+    const combined: Record<string, CurrentReading[]> = {};
+    Object.entries(priorityReadings).forEach(([slug, readings]) => {
+      combined[slug] = readings;
+    });
+    Object.entries(localReadings).forEach(([slug, readings]) => {
+      if (!combined[slug]?.length) {
+        combined[slug] = readings;
+      }
+    });
+    return combined;
+  }, [priorityReadings, localReadings]);
+
+  const sources = useMemo(() => {
+    const merged = { ...prioritySources };
+    Object.entries(localSources).forEach(([slug, source]) => {
+      if (localReadings[slug]?.length > 0 || !merged[slug]) {
+        merged[slug] = source;
+      }
+    });
+    return merged;
+  }, [prioritySources, localSources, localReadings]);
+  const errors = useMemo(() => {
+    const merged = { ...priorityErrors };
+    Object.entries(localErrors).forEach(([slug, error]) => {
+      if (!localReadings[slug]?.length && !priorityReadings[slug]?.length) {
+        merged[slug] = error;
+      }
+    });
+    return merged;
+  }, [priorityErrors, localErrors, localReadings, priorityReadings]);
+  const loading = priorityLoading || localLoading || localRainfallLoading || localFlowRateLoading;
+
+  // Carregar previsões Open-Meteo para cidades
   useEffect(() => {
     mountedRef.current = true;
+    let active = true;
+
+    const fetchForecasts = async () => {
+      const results: Record<string, Awaited<ReturnType<typeof getOpenMeteoForecast>>> = {};
+      await Promise.all(
+        Object.entries(STATION_TO_METEO_KEY).map(async ([stationSlug, meteoKey]) => {
+          try {
+            const data = await getOpenMeteoForecast(meteoKey);
+            if (active && data) results[stationSlug] = data;
+          } catch {
+            // Silencioso em caso de erro na previsão
+          }
+        })
+      );
+      if (active && mountedRef.current) {
+        setWeatherForecasts(results);
+      }
+    };
+
+    fetchForecasts();
+
     return () => {
+      active = false;
       mountedRef.current = false;
     };
   }, []);
 
-  const start = period === 'custom' ? Date.parse(from + 'Z') : now - Number(period) * 3600000;
-  const end = period === 'custom' ? Date.parse(until + 'Z') : now;
-  const invalid = !Number.isFinite(start) || !Number.isFinite(end) || start >= end || end > now || end - start > 7 * 86400000;
-  const rows = invalid ? [] : publicWindow(readings[slug] || [], start, end);
-  const chart = withGaps(rows, null);
-  const format = (t: number) => new Date(t).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-  const sourceInfo = sources[slug];
-  const stationError = errors[slug];
+  const refetchAll = () => {
+    refetchPriority();
+    refetchLocal();
+    refetchRainfall();
+    refetchFlowRate();
+  };
 
   const getDataAgeInfo = (observedAt?: string) => {
     if (!observedAt || !now) return null;
     const observedTime = new Date(observedAt).getTime();
     const ageMinutes = Math.floor((now - observedTime) / 60000);
-    
-    if (ageMinutes < 0) return null; // Não exibir idade negativa
-    
+    if (ageMinutes < 0) return null;
+
     if (ageMinutes > 120) {
-      return { ageMinutes, badge: 'critical', label: 'Sem leitura recente: não use como sinal de segurança', color: 'bg-red-100 text-red-800 border-red-300' };
+      return { ageMinutes, badge: 'critical', label: 'Sem leitura recente', color: 'bg-red-100 text-red-800 border-red-300' };
     }
     if (ageMinutes > 30) {
       return { ageMinutes, badge: 'warning', label: 'Dado atrasado', color: 'bg-yellow-100 text-yellow-800 border-yellow-300' };
@@ -54,7 +199,8 @@ export function CurrentMonitoring() {
     return { ageMinutes, badge: null, label: null, color: null };
   };
 
-  const formatObservedTime = (isoString: string) => {
+  const formatObservedTime = (isoString?: string) => {
+    if (!isoString) return { time: '—', date: '—' };
     const date = new Date(isoString);
     return {
       time: date.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
@@ -62,193 +208,525 @@ export function CurrentMonitoring() {
     };
   };
 
+  // Preparação dos dados para a série do gráfico
+  const currentStation = CURRENT_STATIONS.find(s => s.slug === selectedSlug) || CURRENT_STATIONS[0];
+  const stationThresholds = getThresholds(selectedSlug);
+
+  const start = period === 'custom' ? Date.parse(from + 'Z') : now - Number(period) * 3600000;
+  const end = period === 'custom' ? Date.parse(until + 'Z') : now;
+  const invalid = !Number.isFinite(start) || !Number.isFinite(end) || start >= end || end > now || end - start > 7 * 86400000;
+  const stationSeriesRows = invalid ? [] : publicWindow(combinedReadings[selectedSlug] || [], start, end);
+  const chartData = withGaps(stationSeriesRows, null);
+
+  const formatTickTime = (t: number) =>
+    new Date(t).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+
   return (
-    <section id="monitoramento" aria-labelledby="monitor-title" className="space-y-5">
-      <div>
-        <h2 id="monitor-title" className="text-2xl font-bold text-white">Níveis dos rios — monitoramento atual</h2>
-        <p className="text-slate-300">
-          {loading ? 'Carregando medições recentes da ANA HidroWebService...' : 
-           stationError ? `Erro ao buscar dados: ${stationError}` :
-           rows.length > 0 ? `Fontes: INEA (Natividade) e ANA/SGB (demais estações) — ${rows.length} ${rows.length === 1 ? 'medição' : 'medições'} nos últimos ${period === 'custom' ? 'período selecionado' : period === '168' ? '7 dias' : period + ' horas'}` :
-           'Nenhuma medição recente disponível. Ausência de dados não significa segurança.'}
-        </p>
+    <section id="monitoramento" aria-labelledby="monitor-title" className="space-y-6">
+      {/* Cabeçalho da Seção Unificada */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-200 pb-4">
+        <div>
+          <h2 id="monitor-title" className="text-2xl sm:text-3xl font-extrabold text-slate-900 flex items-center gap-2">
+            <MapPin className="w-7 h-7 text-teal-600" />
+            Situação por Município — Monitoramento Hidrológico
+          </h2>
+          <p className="text-slate-600 text-sm mt-1">
+            Níveis atuais dos rios, cotas oficiais de referência (Atenção, Alerta e Inundação), precipitação acumulada e série histórica.
+          </p>
+        </div>
+        <button
+          onClick={refetchAll}
+          disabled={loading}
+          className="self-start sm:self-auto min-h-11 px-4 py-2 border rounded-lg bg-teal-600 text-white font-medium hover:bg-teal-700 disabled:opacity-50 flex items-center gap-2 shadow-xs transition-colors cursor-pointer"
+        >
+          <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+          {loading ? 'Atualizando...' : 'Atualizar Dados'}
+        </button>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {CURRENT_STATIONS.map(s => {
-          const stationReadings = readings[s.slug] || [];
-          const latest = stationReadings[stationReadings.length - 1];
-          const source = sources[s.slug];
-          const err = errors[s.slug];
-          const dataAge = getDataAgeInfo(source?.observedAt);
-          
+      {/* Grid de Cards Unificados por Município */}
+      <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+        {MUNICIPALITIES_CONFIG.map((mun) => {
+          const stationReadings = combinedReadings[mun.slug] || [];
+          const latestReading = stationReadings[stationReadings.length - 1];
+          const sourceInfo = sources[mun.slug];
+          const err = errors[mun.slug];
+          const dataAge = getDataAgeInfo(sourceInfo?.observedAt);
+          const formattedObs = formatObservedTime(sourceInfo?.observedAt);
+
+          // Cotas de referência
+          const thresholds = getThresholds(mun.slug);
+
+          // Chuva observada ou previsão
+          const observedRainfall = localRainfallReadings[mun.slug];
+          const latestRainfall = observedRainfall?.[observedRainfall.length - 1];
+          const forecast = weatherForecasts[mun.slug];
+
+          let rain24h: number | null = null;
+          let rainSourceLabel = '—';
+
+          if (latestRainfall && latestRainfall.value !== null) {
+            rain24h = latestRainfall.value;
+            rainSourceLabel = 'Observada (SGB)';
+          } else if (forecast) {
+            rain24h = forecast.accumulated.next24h ?? null;
+            rainSourceLabel = 'Previsão (Open-Meteo)';
+          }
+
+          // Vazão
+          const observedFlow = localFlowRateReadings[mun.slug];
+          const latestFlow = observedFlow?.[observedFlow.length - 1];
+
+          // Nível atual em metros e centímetros
+          const currentLevelCm = latestReading?.value ?? null;
+          const currentLevelM = currentLevelCm !== null ? currentLevelCm / 100 : null;
+
+          // Avaliação do status em relação às cotas
+          let statusBadge = { label: 'Normal', color: 'bg-emerald-100 text-emerald-800 border-emerald-300', icon: CheckCircle };
+          let distanceToFloodM: number | null = null;
+
+          if (currentLevelM !== null && thresholds) {
+            distanceToFloodM = thresholds.flood - currentLevelM;
+            if (currentLevelM >= thresholds.flood) {
+              statusBadge = { label: 'Inundação', color: 'bg-red-100 text-red-800 border-red-300', icon: AlertTriangle };
+            } else if (currentLevelM >= thresholds.alert) {
+              statusBadge = { label: 'Alerta', color: 'bg-orange-100 text-orange-800 border-orange-300', icon: AlertTriangle };
+            } else if (currentLevelM >= thresholds.attention) {
+              statusBadge = { label: 'Atenção', color: 'bg-amber-100 text-amber-800 border-amber-300', icon: AlertCircle };
+            }
+          }
+
+          // Variação e tendência 1h
+          const var1h = stationReadings.length > 1 ? variation(stationReadings, 1, null) : null;
+
+          // Cálculo do Gauge visual de cota
+          const maxScaleM = thresholds ? Math.max(thresholds.flood * 1.15, (currentLevelM || 0) * 1.1) : 6.0;
+          const currentPercent = currentLevelM ? Math.min(100, Math.max(0, (currentLevelM / maxScaleM) * 100)) : 0;
+          const attentionPercent = thresholds ? (thresholds.attention / maxScaleM) * 100 : 0;
+          const alertPercent = thresholds ? (thresholds.alert / maxScaleM) * 100 : 0;
+          const floodPercent = thresholds ? (thresholds.flood / maxScaleM) * 100 : 0;
+
           return (
-            <article key={s.slug} className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
-              <h3 className="text-lg font-bold text-slate-900">{s.city}</h3>
-              <p className="text-sm text-slate-700">{s.river} • Estação {s.city.split('/')[0]}</p>
-              
-              {loading ? (
-                <p className="text-2xl font-semibold text-slate-500 animate-pulse">Carregando...</p>
-              ) : err ? (
-                <p className="text-2xl font-semibold text-red-600">Erro</p>
-              ) : latest && latest.value !== null ? (
-                <>
-                  <p className="text-3xl font-bold text-slate-900">{latest.value.toFixed(1)} cm</p>
-                  {source?.observedAt && (() => {
-                    const formatted = formatObservedTime(source.observedAt);
-                    return (
-                      <div className="space-y-2">
-                        <p className="text-sm text-slate-700 flex items-center gap-1">
-                          <Clock className="w-3.5 h-3.5" />
-                          Medido às {formatted.time} de {formatted.date}
-                          {dataAge && dataAge.ageMinutes > 0 && (
-                            <span className="text-slate-500"> (há {dataAge.ageMinutes} min)</span>
-                          )}
-                        </p>
-                        {dataAge?.badge && (
-                          <div className={`inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-semibold border ${dataAge.color}`}>
-                            <AlertCircle className="w-3 h-3" />
-                            {dataAge.label}
-                          </div>
-                        )}
-                        {source.fetchedAt && (
-                          <p className="text-xs text-slate-400">
-                            Verificado às {formatObservedTime(source.fetchedAt).time}
-                          </p>
-                        )}
-                      </div>
-                    );
-                  })()}
-                  {!source?.observedAt && (
-                    <p className="text-xs text-slate-500">
-                      {source ? `Fonte: ${source.source}` : s.source}
-                    </p>
-                  )}
-                </>
-              ) : (
-                <div className="space-y-2">
-                  <p className="text-2xl font-semibold text-slate-900">Sem dados</p>
-                  <p className="text-xs text-slate-700">Sem dados recentes. Não interprete como rio normal.</p>
-                  {dataAge?.badge && (
-                    <div className={`inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-semibold border ${dataAge.color}`}>
-                      <AlertCircle className="w-3 h-3" />
-                      {dataAge.label}
-                    </div>
-                  )}
+            <article
+              key={mun.slug}
+              className={`rounded-2xl border bg-white p-5 space-y-4 shadow-xs transition-all hover:shadow-md ${
+                selectedSlug === mun.slug ? 'ring-2 ring-teal-600 border-teal-600' : 'border-slate-200'
+              }`}
+            >
+              {/* Topo: Município, Rio e Status */}
+              <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+                <div>
+                  <h3 className="text-xl font-bold text-slate-900">{mun.name}/{mun.state}</h3>
+                  <p className="text-xs text-slate-600 flex items-center gap-1 mt-0.5">
+                    <Waves className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+                    <span>{mun.river}</span>
+                    <span className="text-slate-400">•</span>
+                    <span className="text-slate-500 font-medium">{sourceInfo?.source || mun.sourceDefault}</span>
+                  </p>
                 </div>
-              )}
-              
-              <p className="text-sm text-slate-700">
-                {latest 
-                  ? `Última medição: ${new Date(latest.time).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} (Brasília)`
-                  : 'Última medição: não conhecida'}
-                <br />
-                Origem: {source?.source || s.source}
-                <br />
-                Estado: {loading ? 'Carregando...' : err ? 'Erro' : stationReadings.length > 0 ? 'Dados reais' : 'Sem dados recentes'}
-              </p>
+                <div className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold border ${statusBadge.color}`}>
+                  <statusBadge.icon className="w-3.5 h-3.5" />
+                  <span>{statusBadge.label}</span>
+                </div>
+              </div>
 
-
-<p className="text-sm text-slate-700">
-                {latest && stationReadings.length > 1 ? 
-                  `Variação 1h: ${variation(stationReadings, 1, null)?.delta.toFixed(1) ?? '—'} cm | Tendência: ${variation(stationReadings, 1, null)?.trend ?? '—'}` :
-                  <>Variação 1h / 3h / 6h / 24h: —<br />Tendência: não calculável</>}
-              </p>
-              
-              <div className="flex flex-wrap gap-4 text-sm">
-                <button 
-                  className="min-h-11 underline text-teal-700 hover:text-teal-900" 
-                  onClick={() => { 
-                    setSlug(s.slug); 
-                    document.getElementById('current-chart')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); 
-                  }}
-                >
-                  Gráfico e intervalos
-                </button>
-                <a className="min-h-11 underline text-teal-700 hover:text-teal-900" href={s.url} target="_blank" rel="noopener noreferrer">
-                  Fonte oficial ↗
-                </a>
-                <Link className="underline text-teal-700 hover:text-teal-900" href={`/estacoes/${s.slug}`}>
-                  Cadastro
-                </Link>
-                {source && (
-                  <span className="text-xs text-slate-700">
-                    Código ANA: {source.anaCode}
+              {/* Informação de data e idade da medição */}
+              <div className="flex items-center justify-between text-xs text-slate-500">
+                <span className="flex items-center gap-1">
+                  <Clock className="w-3.5 h-3.5 text-slate-400" />
+                  {sourceInfo?.observedAt ? `Medido às ${formattedObs.time} (${formattedObs.date})` : 'Aguardando telemetria'}
+                  {dataAge && dataAge.ageMinutes > 0 && ` (há ${dataAge.ageMinutes} min)`}
+                </span>
+                {dataAge?.badge && (
+                  <span className={`px-2 py-0.5 rounded text-[11px] font-semibold border ${dataAge.color}`}>
+                    {dataAge.label}
                   </span>
                 )}
+              </div>
+
+              {/* Grid de Métricas Principais: Nível | Chuva | Vazão */}
+              <div className="grid grid-cols-3 gap-2 bg-slate-50 p-3 rounded-xl border border-slate-100">
+                {/* Nível do Rio */}
+                <div className="text-center">
+                  <span className="text-[11px] uppercase tracking-wider font-semibold text-slate-500 block">Nível do Rio</span>
+                  {loading ? (
+                    <span className="text-lg font-bold text-slate-400 animate-pulse">...</span>
+                  ) : err ? (
+                    <span className="text-sm font-semibold text-red-600">Erro</span>
+                  ) : currentLevelM !== null ? (
+                    <>
+                      <p className="text-xl sm:text-2xl font-black text-slate-900">{currentLevelM.toFixed(2)} m</p>
+                      <p className="text-[11px] text-slate-500">{currentLevelCm?.toFixed(0)} cm</p>
+                    </>
+                  ) : (
+                    <span className="text-sm font-medium text-slate-400">Sem leitura</span>
+                  )}
+                </div>
+
+                {/* Chuva */}
+                <div className="text-center border-x border-slate-200 px-1">
+                  <span className="text-[11px] uppercase tracking-wider font-semibold text-slate-500 flex items-center justify-center gap-1">
+                    <Droplets className="w-3 h-3 text-blue-500" /> Chuva 24h
+                  </span>
+                  {rain24h !== null ? (
+                    <>
+                      <p className="text-xl sm:text-2xl font-black text-blue-900">{rain24h.toFixed(1)} mm</p>
+                      <p className="text-[10px] text-slate-500 truncate" title={rainSourceLabel}>{rainSourceLabel}</p>
+                    </>
+                  ) : (
+                    <span className="text-sm font-medium text-slate-400">0.0 mm</span>
+                  )}
+                </div>
+
+                {/* Vazão */}
+                <div className="text-center">
+                  <span className="text-[11px] uppercase tracking-wider font-semibold text-slate-500 flex items-center justify-center gap-1">
+                    <Gauge className="w-3 h-3 text-amber-500" /> Vazão
+                  </span>
+                  {latestFlow?.value !== undefined && latestFlow.value !== null ? (
+                    <>
+                      <p className="text-xl sm:text-2xl font-black text-amber-900">{latestFlow.value.toFixed(1)}</p>
+                      <p className="text-[11px] text-slate-500">m³/s</p>
+                    </>
+                  ) : (
+                    <span className="text-sm font-medium text-slate-400">—</span>
+                  )}
+                </div>
+              </div>
+
+              {/* COTAS OFICIAIS DE REFERÊNCIA - Exibidas em cada card */}
+              <div className="bg-slate-50/80 p-3.5 rounded-xl border border-slate-200 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-800 uppercase tracking-wide flex items-center gap-1">
+                    <Waves className="w-3.5 h-3.5 text-teal-700" /> Cotas Oficiais de Referência
+                  </span>
+                  {distanceToFloodM !== null && (
+                    <span className={`text-xs font-semibold ${distanceToFloodM > 0 ? 'text-teal-700' : 'text-red-700'}`}>
+                      {distanceToFloodM > 0
+                        ? `Faltam ${distanceToFloodM.toFixed(2)}m p/ transbordar`
+                        : `+${Math.abs(distanceToFloodM).toFixed(2)}m acima da cota`}
+                    </span>
+                  )}
+                </div>
+
+                {thresholds ? (
+                  <>
+                    {/* Barra Visual de Nível d'Água (Gauge Bar) */}
+                    <div className="relative w-full bg-slate-200 h-3.5 rounded-full overflow-hidden border border-slate-300">
+                      {/* Marcador de preenchimento atual */}
+                      <div
+                        className={`h-full transition-all duration-500 ${
+                          currentLevelM && currentLevelM >= thresholds.flood
+                            ? 'bg-red-600'
+                            : currentLevelM && currentLevelM >= thresholds.alert
+                            ? 'bg-orange-500'
+                            : currentLevelM && currentLevelM >= thresholds.attention
+                            ? 'bg-amber-400'
+                            : 'bg-teal-500'
+                        }`}
+                        style={{ width: `${currentPercent}%` }}
+                      />
+                      {/* Marcadores de cota na barra */}
+                      <div
+                        className="absolute top-0 bottom-0 w-0.5 bg-blue-700"
+                        style={{ left: `${attentionPercent}%` }}
+                        title={`Cota de Atenção: ${thresholds.attention.toFixed(2)}m`}
+                      />
+                      <div
+                        className="absolute top-0 bottom-0 w-0.5 bg-amber-700"
+                        style={{ left: `${alertPercent}%` }}
+                        title={`Cota de Alerta: ${thresholds.alert.toFixed(2)}m`}
+                      />
+                      <div
+                        className="absolute top-0 bottom-0 w-0.5 bg-red-700"
+                        style={{ left: `${floodPercent}%` }}
+                        title={`Cota de Inundação: ${thresholds.flood.toFixed(2)}m`}
+                      />
+                    </div>
+
+                    {/* Valores de Atenção, Alerta e Inundação */}
+                    <div className="grid grid-cols-3 gap-1.5 text-center pt-0.5">
+                      <div className="bg-blue-50/90 border border-blue-200 rounded-md py-1 px-0.5">
+                        <span className="text-[10px] text-blue-700 block font-semibold uppercase">Atenção</span>
+                        <span className="text-xs sm:text-sm font-bold text-blue-900">{thresholds.attention.toFixed(2)} m</span>
+                      </div>
+                      <div className="bg-amber-50/90 border border-amber-200 rounded-md py-1 px-0.5">
+                        <span className="text-[10px] text-amber-700 block font-semibold uppercase">Alerta</span>
+                        <span className="text-xs sm:text-sm font-bold text-amber-900">{thresholds.alert.toFixed(2)} m</span>
+                      </div>
+                      <div className="bg-rose-50/90 border border-rose-200 rounded-md py-1 px-0.5">
+                        <span className="text-[10px] text-rose-700 block font-semibold uppercase">Inundação</span>
+                        <span className="text-xs sm:text-sm font-bold text-rose-900">{thresholds.flood.toFixed(2)} m</span>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <p className="text-xs text-slate-500 text-center py-1">Cotas sob levantamento topográfico.</p>
+                )}
+              </div>
+
+              {/* Tendência em 1h */}
+              <div className="flex items-center justify-between text-xs text-slate-600 px-1">
+                <span className="flex items-center gap-1 font-medium">
+                  {var1h ? (
+                    <>
+                      {var1h.trend === 'Subida' ? (
+                        <TrendingUp className="w-3.5 h-3.5 text-red-600" />
+                      ) : var1h.trend === 'Descida' ? (
+                        <TrendingDown className="w-3.5 h-3.5 text-emerald-600" />
+                      ) : (
+                        <Minus className="w-3.5 h-3.5 text-slate-500" />
+                      )}
+                      <span>Variação 1h: {var1h.delta > 0 ? `+${var1h.delta.toFixed(1)}` : var1h.delta.toFixed(1)} cm</span>
+                      <span className="text-slate-400">({var1h.trend})</span>
+                    </>
+                  ) : (
+                    <span className="text-slate-500">Variação 1h: estável ou aguardando leitura</span>
+                  )}
+                </span>
+                {mun.anaCode && <span className="text-[11px] text-slate-500">Cód. {mun.anaCode}</span>}
+              </div>
+
+              {/* Botões de Ação do Card */}
+              <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-xs">
+                <button
+                  onClick={() => {
+                    setSelectedSlug(mun.slug);
+                    document.getElementById('current-chart')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-50 text-teal-800 hover:bg-teal-100 font-semibold transition-colors cursor-pointer"
+                >
+                  <BarChart2 className="w-3.5 h-3.5" />
+                  Ver Gráfico
+                </button>
+                <div className="flex items-center gap-3">
+                  <Link
+                    href={`/estacoes/${mun.slug}`}
+                    className="text-slate-600 hover:text-teal-700 underline font-medium"
+                  >
+                    Cadastro
+                  </Link>
+                  <a
+                    href={mun.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-slate-600 hover:text-teal-700 inline-flex items-center gap-0.5 underline font-medium"
+                  >
+                    Fonte ↗
+                  </a>
+                </div>
               </div>
             </article>
           );
         })}
       </div>
 
-      <div id="current-chart" className="rounded-xl border bg-white p-4 sm:p-6 space-y-4 scroll-mt-20">
-        <h3 className="text-xl font-bold">Série recente — {station.city}</h3>
-        <div className="flex flex-wrap gap-4">
-          <label>
-            Estação
-            <select className="block max-w-full border rounded p-2" value={slug} onChange={e => setSlug(e.target.value)}>
-              {CURRENT_STATIONS.map(s => <option key={s.slug} value={s.slug}>{s.city}</option>)}
-            </select>
-          </label>
-          <label>
-            Período
-            <select className="block border rounded p-2" value={period} onChange={e => setPeriod(e.target.value)}>
-              {[['6', '6 horas'], ['12', '12 horas'], ['24', '24 horas'], ['168', '7 dias'], ['custom', 'Personalizado (até 7 dias)']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-            </select>
-          </label>
-          <button onClick={refetch} className="min-h-11 px-4 py-2 border rounded bg-teal-600 text-white hover:bg-teal-700" disabled={loading}>
-            {loading ? 'Atualizando...' : 'Atualizar agora'}
-          </button>
+      {/* SESSÃO DO GRÁFICO INTERATIVO COM COTAS DE REFERÊNCIA */}
+      <div id="current-chart" className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-7 space-y-5 scroll-mt-20 shadow-xs">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 pb-4">
+          <div>
+            <h3 className="text-xl sm:text-2xl font-bold text-slate-900 flex items-center gap-2">
+              <BarChart2 className="w-6 h-6 text-teal-600" />
+              Série Temporal e Histórico — {currentStation.city}
+            </h3>
+            <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
+              Visualização contínua com linhas de cota (Atenção, Alerta e Inundação) e marcação de consistência.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="text-xs font-semibold text-slate-700 flex flex-col sm:flex-row sm:items-center gap-1">
+              <span>Município:</span>
+              <select
+                className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm bg-white focus:ring-2 focus:ring-teal-500 focus:outline-hidden"
+                value={selectedSlug}
+                onChange={(e) => setSelectedSlug(e.target.value)}
+              >
+                {MUNICIPALITIES_CONFIG.map((m) => (
+                  <option key={m.slug} value={m.slug}>
+                    {m.name}/{m.state} — {m.river}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="text-xs font-semibold text-slate-700 flex flex-col sm:flex-row sm:items-center gap-1">
+              <span>Período:</span>
+              <select
+                className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm bg-white focus:ring-2 focus:ring-teal-500 focus:outline-hidden"
+                value={period}
+                onChange={(e) => setPeriod(e.target.value)}
+              >
+                <option value="6">6 horas</option>
+                <option value="12">12 horas</option>
+                <option value="24">24 horas</option>
+                <option value="168">7 dias</option>
+                <option value="custom">Personalizado (até 7 dias)</option>
+              </select>
+            </label>
+          </div>
         </div>
-        
+
         {period === 'custom' && (
-          <div className="flex flex-wrap gap-3">
-            <label>Início UTC<input className="block border p-2 max-w-full" type="datetime-local" value={from} onChange={e => setFrom(e.target.value)} /></label>
-            <label>Fim UTC<input className="block border p-2 max-w-full" type="datetime-local" value={until} onChange={e => setUntil(e.target.value)} /></label>
+          <div className="flex flex-wrap gap-4 p-3 bg-slate-50 rounded-lg border border-slate-200 text-xs">
+            <label className="flex items-center gap-2">
+              <span className="font-medium">Início UTC:</span>
+              <input
+                className="border rounded p-1.5 bg-white"
+                type="datetime-local"
+                value={from}
+                onChange={(e) => setFrom(e.target.value)}
+              />
+            </label>
+            <label className="flex items-center gap-2">
+              <span className="font-medium">Fim UTC:</span>
+              <input
+                className="border rounded p-1.5 bg-white"
+                type="datetime-local"
+                value={until}
+                onChange={(e) => setUntil(e.target.value)}
+              />
+            </label>
           </div>
         )}
 
         {invalid ? (
-          <p role="status">Selecione intervalo válido, passado e de até 7 dias.</p>
-        ) : !rows.length ? (
-          <div role="status" className="rounded-lg bg-slate-50 border border-dashed p-8 text-center">
-            <strong>Sem dados atuais</strong>
-            <p>Nenhuma observação pública disponível neste intervalo. Nenhum dado de 2020 ou simulado é utilizado aqui.</p>
-            {stationError && <p className="text-red-600 mt-2">Erro: {stationError}</p>}
+          <div className="p-6 text-center text-sm text-amber-800 bg-amber-50 rounded-xl border border-amber-200">
+            Selecione um intervalo válido no passado de no máximo 7 dias.
+          </div>
+        ) : !stationSeriesRows.length ? (
+          <div className="rounded-xl bg-slate-50 border border-dashed border-slate-300 p-10 text-center space-y-2">
+            <Clock className="w-8 h-8 text-slate-400 mx-auto mb-1" />
+            <strong className="text-base text-slate-800 block">Sem medições no período selecionado</strong>
+            <p className="text-xs text-slate-500 max-w-md mx-auto">
+              Nenhuma observação pública disponível para este intervalo. A ausência de dados não representa nível seguro.
+            </p>
+            {errors[selectedSlug] && (
+              <p className="text-xs text-red-600 mt-2">Mensagem técnica: {errors[selectedSlug]}</p>
+            )}
           </div>
         ) : (
-          <>
-            <p>Horários de Brasília • cm • {sourceInfo?.source || station.source}. Última atualização: {sourceInfo ? new Date(sourceInfo.fetchedAt).toLocaleString('pt-BR') : 'agora'}.</p>
-            <div className="h-80">
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between text-xs text-slate-500">
+              <p>
+                Horário de Brasília • Unidade: <strong>cm</strong> • Fonte:{' '}
+                <strong>{sources[selectedSlug]?.source || currentStation.source}</strong>
+              </p>
+              <div className="flex items-center gap-4">
+                <span className="flex items-center gap-1.5">
+                  <span className="w-3 h-0.5 bg-teal-600"></span> Nível Observado
+                </span>
+                {stationThresholds && (
+                  <>
+                    <span className="flex items-center gap-1.5">
+                      <span className="w-3 h-0.5 bg-blue-600 border-b border-dashed border-blue-600"></span> Atenção ({stationThresholds.attention * 100}cm)
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <span className="w-3 h-0.5 bg-amber-600 border-b border-dashed border-amber-600"></span> Alerta ({stationThresholds.alert * 100}cm)
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <span className="w-3 h-0.5 bg-red-600 border-b border-dashed border-red-600"></span> Inundação ({stationThresholds.flood * 100}cm)
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="h-80 w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={chart}>
-                  <CartesianGrid strokeDasharray="3 3" />
-                  <XAxis dataKey="time" type="number" domain={['dataMin', 'dataMax']} tickFormatter={format} />
-                  <YAxis unit=" cm" domain={['auto', 'auto']} />
-                  <Tooltip labelFormatter={v => format(Number(v))} />
-                  <Line dataKey="good" name="good" stroke="#0d9488" connectNulls={false} type="linear" />
-                  <Line dataKey="suspect" name="Suspeito" stroke="none" dot={{ fill: '#b45309', r: 4 }} connectNulls={false} />
+                <LineChart data={chartData} margin={{ top: 10, right: 30, left: 10, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                  <XAxis
+                    dataKey="time"
+                    type="number"
+                    domain={['dataMin', 'dataMax']}
+                    tickFormatter={formatTickTime}
+                    tick={{ fontSize: 11, fill: '#64748b' }}
+                  />
+                  <YAxis
+                    unit=" cm"
+                    domain={['auto', 'auto']}
+                    tick={{ fontSize: 11, fill: '#64748b' }}
+                  />
+                  <Tooltip
+                    labelFormatter={(v) => formatTickTime(Number(v))}
+                    formatter={(val) => {
+                      const num = Number(val);
+                      return [Number.isFinite(num) ? `${num.toFixed(1)} cm (${(num / 100).toFixed(2)} m)` : '—', 'Nível'];
+                    }}
+                  />
+
+                  {/* Linhas de Cota de Referência no Gráfico */}
+                  {stationThresholds && (
+                    <>
+                      <ReferenceLine
+                        y={stationThresholds.attention * 100}
+                        stroke="#3b82f6"
+                        strokeDasharray="4 4"
+                        strokeWidth={1.5}
+                      />
+                      <ReferenceLine
+                        y={stationThresholds.alert * 100}
+                        stroke="#f59e0b"
+                        strokeDasharray="4 4"
+                        strokeWidth={1.5}
+                      />
+                      <ReferenceLine
+                        y={stationThresholds.flood * 100}
+                        stroke="#ef4444"
+                        strokeDasharray="4 4"
+                        strokeWidth={2}
+                      />
+                    </>
+                  )}
+
+                  <Line
+                    dataKey="good"
+                    name="Consistente"
+                    stroke="#0d9488"
+                    strokeWidth={2.5}
+                    connectNulls={false}
+                    type="monotone"
+                    dot={false}
+                  />
+                  <Line
+                    dataKey="suspect"
+                    name="Suspeito"
+                    stroke="none"
+                    dot={{ fill: '#b45309', r: 4 }}
+                    connectNulls={false}
+                  />
                 </LineChart>
               </ResponsiveContainer>
             </div>
-          </>
+          </div>
         )}
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          {[1, 3, 6, 24].map(h => {
-            const v = variation(rows, h, null);
+        {/* Resumo de Variações Temporais */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
+          {[1, 3, 6, 24].map((h) => {
+            const v = variation(stationSeriesRows, h, null);
             return (
-              <div key={h} className="bg-slate-50 p-3 rounded">
-                {h}h: {v ? `${v.delta.toFixed(1)} cm • ${v.rate.toFixed(1)} cm/h • ${v.trend}` : 'Não calculável'}
+              <div key={h} className="bg-slate-50 border border-slate-200 p-3 rounded-xl text-center">
+                <span className="text-[11px] font-bold uppercase text-slate-500 block">Variação em {h}h</span>
+                {v ? (
+                  <p className="text-sm font-bold text-slate-900 mt-1">
+                    {v.delta > 0 ? `+${v.delta.toFixed(1)}` : v.delta.toFixed(1)} cm
+                    <span className="text-xs font-normal text-slate-500 block">
+                      {v.rate > 0 ? `+${v.rate.toFixed(1)}` : v.rate.toFixed(1)} cm/h • {v.trend}
+                    </span>
+                  </p>
+                ) : (
+                  <p className="text-xs text-slate-400 mt-1">Não calculável</p>
+                )}
               </div>
             );
           })}
         </div>
 
-        <p className="text-xs text-slate-600">
-          Sem comparação entre referenciais. Sem previsão de inundação. Dados: ANA HidroWebService (telemetria oficial). 
-          Qualidade: verde=good (consistência ANA), âmbar=suspect.
+        <p className="text-xs text-slate-500 border-t border-slate-100 pt-3">
+          Dados telemétricos públicos: INEA, ANA HidroWebService e SGB-CPRM. As cotas indicadas são patamares de referência
+          oficiais para a calha do rio e não substituem os comunicados da Defesa Civil.
         </p>
       </div>
     </section>

@@ -18,8 +18,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="pt-BR" className="h-full">
-      <body className={`${inter.className} h-full flex flex-col bg-slate-100 text-slate-900 antialiased`}>
+    <html lang="pt-BR" className="h-full bg-[#f4f7f6]">
+      <body className={`${inter.className} h-full flex flex-col bg-[#f4f7f6] text-[#17232b] antialiased`}>
         <Suspense fallback={null}>
           <Header />
         </Suspense>

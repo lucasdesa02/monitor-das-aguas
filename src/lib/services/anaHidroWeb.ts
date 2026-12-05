@@ -41,6 +41,7 @@ export interface AnaTelemetricSeriesResponse {
 const ANA_BASE_URL = 'https://www.ana.gov.br/hidrowebservice';
 const ANA_TOKEN_URL = `${ANA_BASE_URL}/EstacoesTelemetricas/OAUth/v1`;
 const ANA_ADOTADA_URL = `${ANA_BASE_URL}/EstacoesTelemetricas/HidroinfoanaSerieTelemetricaAdotada/v1`;
+const ANA_HIDROSAT_URL = `${ANA_BASE_URL}/EstacoesTelemetricas/HidrosatSerieDados/v1`;
 const ANA_INVENTARIO_URL = `${ANA_BASE_URL}/EstacoesTelemetricas/HidroInventarioEstacoes/v1`;
 
 // Cache em memória para séries telemétricas (TTL: 5 minutos)
@@ -197,6 +198,67 @@ export function normalizeWaterLevelData(raw: AnaTelemetricDataPointRaw[]): Norma
         provenance: 'official' as const,
       };
     });
+}
+
+function buildHidrosatUrl(stationCode: number, startDate: string, endDate: string, filterType: 'DATA_LEITURA' | 'DATA_ULTIMA_ATUALIZACAO'): string {
+  const params = new URLSearchParams();
+  params.set('Código da Estação', String(stationCode));
+  params.set('Tipo Filtro Data', filterType);
+  params.set('Data Inicial (yyyy-MM-dd)', startDate);
+  params.set('Data Final (yyyy-MM-dd)', endDate);
+  return `${ANA_HIDROSAT_URL}?${params.toString()}`;
+}
+
+/** Busca série histórica via HidrosatSerieDados/v1 (suporta range de datas explícito — melhor para histórico). */
+export async function fetchAnaHidrosatSeries(params: AnaTelemetricSeriesParams): Promise<AnaTelemetricDataPointRaw[]> {
+  const cacheKey = `hidrosat:${getCacheKey(params.stationCode, params.startDate, params.endDate, params.filterType ?? 'DATA_LEITURA')}`;
+
+  const cachedData = getCachedTelemetricData(cacheKey);
+  if (cachedData) {
+    console.log(`[ANA Hidrosat] Cache hit for ${params.stationCode}`);
+    return cachedData;
+  }
+
+  const token = await getAnaToken();
+  const url = buildHidrosatUrl(params.stationCode, params.startDate, params.endDate, params.filterType ?? 'DATA_LEITURA');
+
+  const response = await fetch(url, {
+    headers: { 'Authorization': `Bearer ${token}`, 'Accept': 'application/json' },
+    signal: AbortSignal.timeout(30000),
+  });
+
+  if (!response.ok) {
+    if (response.status === 401) {
+      cachedToken = null;
+      throw new Error('ANA token expirado ou inválido');
+    }
+    throw new Error(`ANA Hidrosat fetch failed: ${response.status} ${response.statusText}`);
+  }
+
+  const data = await response.json() as AnaTelemetricSeriesResponse;
+  if (data.code !== 200 && data.code !== 201) {
+    throw new Error(`ANA Hidrosat error: ${data.message} (code ${data.code})`);
+  }
+
+  const items = data.items || [];
+  setCachedTelemetricData(cacheKey, items);
+  console.log(`[ANA Hidrosat] Cached ${items.length} points for ${params.stationCode}`);
+  return items;
+}
+
+/** Busca série histórica tentando HidrosatSerieDados (melhor) e caindo para HidroinfoanaSerieTelemetrica (fallback). */
+export async function fetchAnaFullSeries(params: AnaTelemetricSeriesParams): Promise<{ items: NormalizedWaterLevelPoint[]; source: 'hidrosat' | 'adotada' }> {
+  try {
+    const raw = await fetchAnaHidrosatSeries(params);
+    if (raw.length > 0) {
+      return { items: normalizeWaterLevelData(raw), source: 'hidrosat' };
+    }
+  } catch (err) {
+    console.warn(`[ANA] Hidrosat falhou para ${params.stationCode}, tentando série adotada:`, err);
+  }
+
+  const raw = await fetchAnaTelemetricSeries(params);
+  return { items: normalizeWaterLevelData(raw), source: 'adotada' };
 }
 
 export const STATION_SLUG_TO_ANA_CODE: Record<string, number> = {

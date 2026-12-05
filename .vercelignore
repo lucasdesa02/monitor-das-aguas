@@ -44,3 +44,15 @@ scripts/inea/*.py
 
 # Reports
 *.html
+
+# Large data files (exceed 100MB Vercel limit)
+public/flood_events_carangola.geojson
+public/flood_natividade.geojson
+
+# Large image files (if any)
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.tiff
+*.bmp

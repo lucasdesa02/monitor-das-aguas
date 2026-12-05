@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+export const maxDuration = 60;
+
 interface ArcGisFeature {
   attributes: Record<string, unknown>;
   geometry?: { x: number; y: number };

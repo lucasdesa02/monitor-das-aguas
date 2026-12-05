@@ -22,18 +22,18 @@ export function Header() {
   const isActive = (path: string) => pathname === path;
 
   return (
-    <header className="sticky top-0 z-50 bg-slate-900 text-white shadow-md border-b border-slate-800">
+    <header className="sticky top-0 z-50 bg-[#18323a] text-white shadow-[0_2px_12px_rgba(20,45,48,0.14)] border-b border-[#2d5053]">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between h-16">
           {/* Logo e Identificação da Bacia */}
           <div className="flex items-center space-x-3">
             <Link href="/" className="flex items-center space-x-2 group">
-              <div className="p-2 bg-teal-600 rounded-lg text-white group-hover:bg-teal-500 transition-colors">
+              <div className="p-2 bg-[#2b9a8f] rounded-lg text-white group-hover:bg-[#42b5a8] transition-colors">
                 <Waves className="w-6 h-6" />
               </div>
               <div>
                 <span className="font-bold text-lg tracking-tight block">Monitor das Águas</span>
-                <span className="text-xs text-teal-400 font-medium">Bacia do Rio Muriaé • Natividade/RJ</span>
+                <span className="text-xs text-[#b7e1d9] font-medium">Bacia do Rio Muriaé • Natividade/RJ</span>
               </div>
             </Link>
           </div>
@@ -48,12 +48,12 @@ export function Header() {
                   key={item.name}
                   href={item.href}
                   className={`flex items-center space-x-1 px-2.5 py-2 rounded-md text-sm font-medium transition-colors ${
-                    active
-                      ? 'bg-teal-700 text-white shadow-sm'
-                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+active
+                       ? 'bg-[#2b817b] text-white shadow-sm'
+                       : 'text-[#d2e0df] hover:bg-[#24464b] hover:text-white'
                   }`}
                 >
-                  <Icon className="w-4 h-4 text-teal-400" />
+                  <Icon className="w-4 h-4 text-[#9bd5cc]" />
                   <span>{item.name}</span>
                 </Link>
               );
@@ -75,7 +75,7 @@ export function Header() {
 
       {/* Menu Mobile */}
       {mobileMenuOpen && (
-        <div className="md:hidden bg-slate-900 border-b border-slate-800 px-4 pt-2 pb-4 space-y-1">
+        <div className="md:hidden bg-[#18323a] border-b border-[#2d5053] px-4 pt-2 pb-4 space-y-1">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = isActive(item.href);
@@ -85,9 +85,9 @@ export function Header() {
                 href={item.href}
                 onClick={() => setMobileMenuOpen(false)}
                 className={`flex items-center space-x-2 px-3 py-2.5 rounded-md text-base font-medium ${
-                  active
-                    ? 'bg-teal-700 text-white'
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+active
+                     ? 'bg-[#2b817b] text-white'
+                     : 'text-[#d2e0df] hover:bg-[#24464b] hover:text-white'
                 }`}
               >
                 <Icon className="w-5 h-5 text-teal-400" />

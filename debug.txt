@@ -1,4 +1,0 @@
-ocesso:</strong> ' + props.processo + '</p>' +
-                  '<p class=\"text-xs text-slate-600\"><strong>Projeto:</strong> ' + props.projeto + '</p>' +
-                  '<p class=\"text-xs text-slate-600\"><strong>Fonte:</strong> ' + props.fonte + '</p>' +
-       

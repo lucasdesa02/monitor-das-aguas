@@ -35,6 +35,13 @@ export default function CamerasPage() {
     }
   }, []);
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadCameras();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [loadCameras]);
+
   const handleCameraSelect = useCallback(async (camera: CameraStation) => {
     setSelectedCamera(camera);
     setImageFile(null);
@@ -62,6 +69,29 @@ export default function CamerasPage() {
   const handleYoutubePlayerToggle = useCallback(() => {
     setShowYoutubePlayer(prev => !prev);
   }, []);
+
+  const captureLiveFrame = useCallback(async () => {
+    if (!selectedCamera) return;
+    setIsProcessing(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/cameras/${selectedCamera.id}/capture`, { method: 'POST' });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.details || data.error || 'Falha na captura');
+      const binary = atob(data.imageBase64);
+      const bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
+      const file = new File([bytes], `live-${selectedCamera.id}-${Date.now()}.jpg`, { type: data.mimeType });
+      setImageFile(file);
+      setImagePreview(URL.createObjectURL(file));
+      setRoi(null);
+      setReading(null);
+      setActiveTab('upload');
+    } catch (captureError) {
+      setError(captureError instanceof Error ? captureError.message : 'Falha ao capturar a transmissão');
+    } finally {
+      setIsProcessing(false);
+    }
+  }, [selectedCamera]);
 
   const handleImageUpload = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -503,10 +533,17 @@ export default function CamerasPage() {
                         />
                       </div>
                     )}
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <button
+                        onClick={captureLiveFrame}
+                        disabled={isProcessing}
+                        className="px-3 py-2 rounded-lg bg-teal-700 text-white text-sm font-medium hover:bg-teal-800 disabled:opacity-50"
+                      >
+                        {isProcessing ? 'Capturando...' : 'Capturar frame atual'}
+                      </button>
+                    </div>
                     <p className="mt-2 text-sm text-gray-500">
-                      <strong>Atençào:</strong> Esta é uma Transmissào de terceiros no YouTube. Título, canal,
-                      município, disponibilidade e visibilidade da régua NàƒO FORAM VERIFICADOS. Necessita validaçào
-                      manual antes de uso. Nào afirmar que está ao vivo sem confirmaçào.
+                      A captura gera uma imagem experimental para selecionar a régua e calibrar a leitura. O servidor precisa ter yt-dlp e ffmpeg instalados.
                     </p>
                   </div>
                 )}

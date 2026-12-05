@@ -1,5 +1,4 @@
 import React from 'react';
-import { NatividadePanel } from '@/components/dashboard/NatividadePanel';
 import { IndicatorsGrid } from '@/components/dashboard/IndicatorsGrid';
 import { TimeSeriesChart } from '@/components/dashboard/TimeSeriesChart';
 import { StationsSummary } from '@/components/dashboard/StationsSummary';
@@ -37,7 +36,7 @@ export default function HomePage() {
         </div>
       </div>
 
-      {/* Monitoramento das estações atuais */}
+      {/* Situação dos Municípios e Monitoramento Hidrológico Unificado */}
       <CurrentMonitoring />
 
       {/* Metadados de Estações Oficiais — SNIRH/ANA */}
@@ -45,9 +44,6 @@ export default function HomePage() {
 
       {/* Vazão Modelada GloFAS — Natividade/RJ (coordenadas aproximadas) */}
       <GloFasPanel latitude={-21.116} longitude={-41.883} />
-
-      {/* Situação de Natividade */}
-      <NatividadePanel />
 
       {/* 8.2 Indicadores */}
       <div className="space-y-4">

@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState, Suspense } from 'react';
 import dynamic from 'next/dynamic';
-import { fetchAnaStations, matchToCatalog, ExtendedStationMeta } from '@/lib/services/anaArcGis';
+import { matchToCatalog, ExtendedStationMeta, type AnaStationMeta } from '@/lib/services/anaArcGis';
 import { PRELIMINARY_STATIONS } from '@/data/demo/stations';
 import { MapPin, Filter, ChevronDown, ChevronUp } from 'lucide-react';
 
@@ -24,34 +24,42 @@ export default function MapaPage() {
 
   useEffect(() => {
     let active = true;
-    fetchAnaStations({ basin: 'PARAÍBA', state: 'RIO DE JANEIRO', limit: 50 }).then(list => {
-      if (!active) return;
-      const catalog = PRELIMINARY_STATIONS.map(s => ({ 
-        code: s.code, 
-        slug: s.slug, 
-        lat: s.latitude, 
-        lon: s.longitude,
-        river: s.river,
-        municipality: s.municipality,
-        state: s.state 
-      }));
-      const matches = matchToCatalog(
-        catalog.map(s => ({ code: s.code, slug: s.slug, lat: s.lat, lon: s.lon })),
-        list
-      );
-      const enhanced = matches.map((m, i) => {
-        const cat = catalog[i];
-        return {
-          ...m,
-          matched: !!m.originalSlug,
-          river: cat?.river,
-          municipality: cat?.municipality,
-          state: cat?.state,
-        };
-      });
-      setStations(enhanced);
-      setLoading(false);
-    }).catch(e => { if (active) { setError(String(e)); setLoading(false); } });
+    fetch('/api/ana/stations?basin=PARAÍBA&state=RIO DE JANEIRO&limit=50')
+      .then(async (res) => {
+        if (!active) return;
+        if (!res.ok) {
+          const json = await res.json().catch(() => ({}));
+          throw new Error(json.error ?? 'Metadados da ANA indisponíveis no momento');
+        }
+        const json = await res.json();
+        const list: AnaStationMeta[] = json.stations ?? [];
+        const catalog = PRELIMINARY_STATIONS.map(s => ({ 
+          code: s.code, 
+          slug: s.slug, 
+          lat: s.latitude, 
+          lon: s.longitude,
+          river: s.river,
+          municipality: s.municipality,
+          state: s.state 
+        }));
+        const matches = matchToCatalog(
+          catalog.map(s => ({ code: s.code, slug: s.slug, lat: s.lat, lon: s.lon })),
+          list
+        );
+        const enhanced = matches.map((m, i) => {
+          const cat = catalog[i];
+          return {
+            ...m,
+            matched: !!m.originalSlug,
+            river: cat?.river,
+            municipality: cat?.municipality,
+            state: cat?.state,
+          };
+        });
+        setStations(enhanced);
+        setLoading(false);
+      })
+      .catch(e => { if (active) { setError(String(e)); setLoading(false); } });
     return () => { active = false; };
   }, []);
 
