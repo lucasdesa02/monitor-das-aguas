@@ -300,14 +300,31 @@ async function fetchINEAHtml(pageUrl: string): Promise<string> {
   if (isVercel) {
     const errors: string[] = [];
 
-    // Estrategia 1: api.allorigins.win — proxy externo com IP proprio (nao AWS/Cloudflare)
+    // Estrategia 1: undici direto com TLS permissivo.
+    // Com regions=["gru1"] no vercel.json, a funcao roda em Sao Paulo (IP brasileiro).
+    // INEA bloqueia IPs americanos (AWS us-east) mas nao IPs brasileiros (AWS sa-east-1).
     try {
-      const proxyUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent(pageUrl)}`;
-      const r = await fetch(proxyUrl, { signal: AbortSignal.timeout(15000) });
+      const r = await undiciFetch(pageUrl, {
+        dispatcher: ineaTlsAgent,
+        signal: AbortSignal.timeout(25000),
+        headers: browserHeaders,
+      });
+      if (r.ok) return r.text();
+      errors.push(`undici-gru1: HTTP ${r.status}`);
+    } catch (e) {
+      const err = e as Error & { cause?: { code?: string } };
+      errors.push(`undici-gru1: ${err.message} (cause: ${err.cause?.code ?? '?'})`);
+    }
+
+    // Estrategia 2: allorigins.win (fallback se gru1 ainda falhar por algum motivo)
+    try {
+      const r = await fetch(`https://api.allorigins.win/raw?url=${encodeURIComponent(pageUrl)}`, {
+        signal: AbortSignal.timeout(15000),
+      });
       if (r.ok) {
         const html = await r.text();
         if (html.includes('<tr') && html.length > 1000) return html;
-        errors.push(`allorigins: html vazio ou invalido (${html.length} chars)`);
+        errors.push(`allorigins: html invalido (${html.length} chars)`);
       } else {
         errors.push(`allorigins: HTTP ${r.status}`);
       }
@@ -315,32 +332,7 @@ async function fetchINEAHtml(pageUrl: string): Promise<string> {
       errors.push(`allorigins: ${(e as Error).message}`);
     }
 
-    // Estrategia 2: corsproxy.io — proxy externo alternativo ao allorigins
-    try {
-      const proxyUrl2 = `https://corsproxy.io/?url=${encodeURIComponent(pageUrl)}`;
-      const r = await fetch(proxyUrl2, { signal: AbortSignal.timeout(15000) });
-      if (r.ok) {
-        const html = await r.text();
-        if (html.includes('<tr') && html.length > 1000) return html;
-        errors.push(`corsproxy: html invalido (${html.length} chars)`);
-      } else {
-        errors.push(`corsproxy: HTTP ${r.status}`);
-      }
-    } catch (e) {
-      errors.push(`corsproxy: ${(e as Error).message}`);
-    }
-
-    // Estrategia 3: fetch nativo direto ao INEA — INEA aceita TCP mas demora para responder
-    try {
-      const r = await fetch(pageUrl, { signal: AbortSignal.timeout(28000), headers: browserHeaders });
-      if (r.ok) return r.text();
-      errors.push(`direto: HTTP ${r.status}`);
-    } catch (e) {
-      const err = e as Error & { cause?: { code?: string } };
-      errors.push(`direto: ${err.message} (cause: ${err.cause?.code ?? '?'})`);
-    }
-
-    throw new Error(`INEA inacessivel do Vercel. Tentativas: ${errors.join(' | ')}`);
+    throw new Error(`INEA inacessivel. Tentativas: ${errors.join(' | ')}`);
   }
 
   // Desenvolvimento local: undici com TLS permissivo (INEA nao envia cert intermediario Sectigo)
