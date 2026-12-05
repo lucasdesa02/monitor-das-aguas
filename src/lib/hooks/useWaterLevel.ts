@@ -3,6 +3,47 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { CurrentReading } from '@/lib/hydrology/currentMonitoring';
 
+// ----------------------------------------------------------------
+// Acumulação de histórico em localStorage
+// Cada poll adiciona novos pontos em vez de substituir.
+// Isso garante dados suficientes para projeção mesmo com fontes
+// que retornam apenas 1 ponto por requisição (ex: SNIRH OWS).
+// ----------------------------------------------------------------
+
+const HISTORY_KEY_PREFIX = 'hydro_hist_v1_';
+const HISTORY_MAX_MS = 48 * 3_600_000; // 48h
+
+function loadHistory(slug: string): CurrentReading[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY_PREFIX + slug);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as CurrentReading[];
+    const cutoff = Date.now() - HISTORY_MAX_MS;
+    return parsed.filter(r => r.time >= cutoff);
+  } catch {
+    return [];
+  }
+}
+
+function mergeHistory(slug: string, fresh: CurrentReading[]): CurrentReading[] {
+  if (typeof window === 'undefined') return fresh;
+  const stored = loadHistory(slug);
+  const cutoff = Date.now() - HISTORY_MAX_MS;
+  const byTime = new Map<number, CurrentReading>();
+  stored.forEach(r => byTime.set(r.time, r));
+  fresh.forEach(r => byTime.set(r.time, r));
+  const merged = Array.from(byTime.values())
+    .filter(r => r.time >= cutoff)
+    .sort((a, b) => a.time - b.time);
+  try {
+    localStorage.setItem(HISTORY_KEY_PREFIX + slug, JSON.stringify(merged));
+  } catch {
+    // quota excedida — ignora
+  }
+  return merged;
+}
+
 // Estações prioritárias existentes (INEA + ANA + SGB)
 export const PRIORITY_STATIONS = ['natividade-rj', 'porciuncula-rj', 'carangola-mg', 'itaperuna-rj', 'patrocinio-do-muriae-mg', 'cardoso-moreira-rj'] as const;
 
@@ -318,128 +359,77 @@ export function useAllPriorityWaterLevels(days = 7) {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [sources, setSources] = useState<Record<string, { source: string; fetchedAt: string; observedAt?: string; anaCode: number; hydrologicalStatus?: 'normal' | 'attention' | 'alert' | 'critical' | 'unknown' }>>({});
   const mountedRef = useRef(true);
+  const pendingRef = useRef(0);
 
-  const fetchAll = useCallback(async () => {
-    if (!mountedRef.current) return;
-    setLoading(true);
-    const newReadings: Record<string, CurrentReading[]> = {};
-    const newErrors: Record<string, string> = {};
-    const newSources: Record<string, { source: string; fetchedAt: string; observedAt?: string; anaCode: number; hydrologicalStatus?: 'normal' | 'attention' | 'alert' | 'critical' | 'unknown' }> = {};
+  const fetchOneStation = useCallback(async (slug: string) => {
+    try {
+      const response = await fetch(`/api/water-level/recent?station=${slug}&days=${days}`);
+      const json: WaterLevelApiResponse = await response.json();
 
-    await Promise.all(PRIORITY_STATIONS.map(async (slug) => {
-      try {
-        const response = await fetch(`/api/water-level/recent?station=${slug}&days=${days}`);
-        const json: WaterLevelApiResponse = await response.json();
-
-        if (!response.ok) {
-          if (response.status === 503) {
-            newReadings[slug] = [];
-            newSources[slug] = {
-              source: json.source || 'Indisponível',
-              fetchedAt: json.fetchedAt,
-              observedAt: json.observedAt,
-              anaCode: json.anaCode,
-              hydrologicalStatus: json.hydrologicalStatus,
-            };
-            return;
-          }
-          throw new Error(json.error || `HTTP ${response.status}`);
-        }
-
-        if (json.data && json.data.length > 0) {
-          newReadings[slug] = enrichWithAgeAndTrend(json.data.map(toCurrentReading).sort((a, b) => a.time - b.time));
-        } else {
-          newReadings[slug] = [];
-        }
-        newSources[slug] = {
-          source: json.source,
-          fetchedAt: json.fetchedAt,
-          observedAt: json.observedAt,
-          anaCode: json.anaCode,
-          hydrologicalStatus: json.hydrologicalStatus,
-        };
-      } catch (err) {
-        newErrors[slug] = err instanceof Error ? err.message : 'Erro desconhecido';
-        newReadings[slug] = [];
-      }
-    }));
-
-    if (mountedRef.current) {
-      setAllReadings(newReadings);
-      setErrors(newErrors);
-      setSources(newSources);
-      setLoading(false);
-    }
-  }, [days]);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    let cancelled = false;
-    const doFetchAll = async () => {
       if (!mountedRef.current) return;
-      setLoading(true);
-      const newReadings: Record<string, CurrentReading[]> = {};
-      const newErrors: Record<string, string> = {};
-      const newSources: Record<string, { source: string; fetchedAt: string; observedAt?: string; anaCode: number; hydrologicalStatus?: 'normal' | 'attention' | 'alert' | 'critical' | 'unknown' }> = {};
 
-      await Promise.all(PRIORITY_STATIONS.map(async (slug) => {
-        try {
-          const response = await fetch(`/api/water-level/recent?station=${slug}&days=${days}`);
-          const json: WaterLevelApiResponse = await response.json();
-
-          if (!response.ok) {
-            if (response.status === 503) {
-              if (cancelled) return;
-              newReadings[slug] = [];
-              newSources[slug] = {
-                source: json.source || 'Indisponível',
-                fetchedAt: json.fetchedAt,
-                observedAt: json.observedAt,
-                anaCode: json.anaCode,
-                hydrologicalStatus: json.hydrologicalStatus,
-              };
-              return;
-            }
-            throw new Error(json.error || `HTTP ${response.status}`);
-          }
-
-          if (cancelled) return;
-
-          if (json.data && json.data.length > 0) {
-            newReadings[slug] = enrichWithAgeAndTrend(json.data.map(toCurrentReading).sort((a, b) => a.time - b.time));
-          } else {
-            newReadings[slug] = [];
-          }
-          newSources[slug] = {
-            source: json.source,
+      if (!response.ok) {
+        if (response.status === 503) {
+          setSources(prev => ({ ...prev, [slug]: {
+            source: json.source || 'Indisponível',
             fetchedAt: json.fetchedAt,
             observedAt: json.observedAt,
             anaCode: json.anaCode,
             hydrologicalStatus: json.hydrologicalStatus,
-          };
-        } catch (err) {
-          if (cancelled) return;
-          newErrors[slug] = err instanceof Error ? err.message : 'Erro desconhecido';
-          newReadings[slug] = [];
+          }}));
+          return;
         }
-      }));
-
-      if (mountedRef.current) {
-        setAllReadings(newReadings);
-        setErrors(newErrors);
-        setSources(newSources);
-        setLoading(false);
+        throw new Error(json.error || `HTTP ${response.status}`);
       }
-    };
 
-    doFetchAll();
-    const interval = setInterval(doFetchAll, 5 * 60 * 1000);
+      if (json.data && json.data.length > 0) {
+        const fresh = json.data.map(toCurrentReading).sort((a, b) => a.time - b.time);
+        // ANA retorna série histórica (muitos pontos) — acumula normalmente
+        const merged = mergeHistory('priority_' + slug, fresh);
+        setAllReadings(prev => ({ ...prev, [slug]: enrichWithAgeAndTrend(merged) }));
+      }
+      setSources(prev => ({ ...prev, [slug]: {
+        source: json.source,
+        fetchedAt: json.fetchedAt,
+        observedAt: json.observedAt,
+        anaCode: json.anaCode,
+        hydrologicalStatus: json.hydrologicalStatus,
+      }}));
+    } catch (err) {
+      if (!mountedRef.current) return;
+      setErrors(prev => ({ ...prev, [slug]: err instanceof Error ? err.message : 'Erro desconhecido' }));
+    } finally {
+      if (mountedRef.current) {
+        pendingRef.current -= 1;
+        if (pendingRef.current === 0) setLoading(false);
+      }
+    }
+  }, [days]);
+
+  const fetchAll = useCallback(async () => {
+    if (!mountedRef.current) return;
+    setLoading(true);
+    pendingRef.current = PRIORITY_STATIONS.length;
+    PRIORITY_STATIONS.forEach(slug => fetchOneStation(slug));
+  }, [fetchOneStation]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    // Carrega histórico do localStorage após hidratação (client-only)
+    const init: Record<string, CurrentReading[]> = {};
+    PRIORITY_STATIONS.forEach(slug => {
+      const stored = loadHistory('priority_' + slug);
+      if (stored.length > 0) init[slug] = stored;
+    });
+    if (Object.keys(init).length > 0) setAllReadings(init);
+
+    fetchAll();
+    const interval = setInterval(fetchAll, 5 * 60 * 1000);
     return () => {
-      cancelled = true;
       mountedRef.current = false;
       clearInterval(interval);
     };
-  }, [days]);
+  }, [fetchAll]);
 
   return { readings: allReadings, loading, errors, sources, refetch: fetchAll };
 }
@@ -611,128 +601,78 @@ export function useAllLocalTelemetryWaterLevels(days = 7) {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [sources, setSources] = useState<Record<string, { source: string; fetchedAt: string; observedAt?: string; anaCode: number; hydrologicalStatus?: 'normal' | 'attention' | 'alert' | 'critical' | 'unknown' }>>({});
   const mountedRef = useRef(true);
+  const pendingRef = useRef(0);
 
-  const fetchAll = useCallback(async () => {
-    if (!mountedRef.current) return;
-    setLoading(true);
-    const newReadings: Record<string, CurrentReading[]> = {};
-    const newErrors: Record<string, string> = {};
-    const newSources: Record<string, { source: string; fetchedAt: string; observedAt?: string; anaCode: number; hydrologicalStatus?: 'normal' | 'attention' | 'alert' | 'critical' | 'unknown' }> = {};
+  const fetchOneStation = useCallback(async (slug: string) => {
+    try {
+      const response = await fetch(`/api/telemetria-local?station=${slug}&days=${days}`);
+      const json: TelemetriaApiResponse = await response.json();
 
-    await Promise.all(LOCAL_TELEMETRIA_STATIONS.map(async (slug) => {
-      try {
-        const response = await fetch(`/api/telemetria-local?station=${slug}&days=${days}`);
-        const json: TelemetriaApiResponse = await response.json();
-
-        if (!response.ok) {
-          if (response.status === 503) {
-            newReadings[slug] = [];
-            newSources[slug] = {
-              source: json.source || 'Indisponível',
-              fetchedAt: json.fetchedAt,
-              observedAt: json.waterLevel?.observedAt,
-              anaCode: json.anaCode,
-              hydrologicalStatus: json.hydrologicalStatus,
-            };
-            return;
-          }
-          throw new Error(json.error || `HTTP ${response.status}`);
-        }
-
-        if (json.waterLevel?.data && json.waterLevel.data.length > 0) {
-          newReadings[slug] = enrichWithAgeAndTrend(json.waterLevel.data.map(toCurrentReading).sort((a: CurrentReading, b: CurrentReading) => a.time - b.time));
-        } else {
-          newReadings[slug] = [];
-        }
-        newSources[slug] = {
-          source: json.source,
-          fetchedAt: json.fetchedAt,
-          observedAt: json.waterLevel?.observedAt,
-          anaCode: json.anaCode,
-          hydrologicalStatus: json.hydrologicalStatus,
-        };
-      } catch (err) {
-        newErrors[slug] = err instanceof Error ? err.message : 'Erro desconhecido';
-        newReadings[slug] = [];
-      }
-    }));
-
-    if (mountedRef.current) {
-      setAllReadings(newReadings);
-      setErrors(newErrors);
-      setSources(newSources);
-      setLoading(false);
-    }
-  }, [days]);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    let cancelled = false;
-    const doFetchAll = async () => {
       if (!mountedRef.current) return;
-      setLoading(true);
-      const newReadings: Record<string, CurrentReading[]> = {};
-      const newErrors: Record<string, string> = {};
-      const newSources: Record<string, { source: string; fetchedAt: string; observedAt?: string; anaCode: number; hydrologicalStatus?: 'normal' | 'attention' | 'alert' | 'critical' | 'unknown' }> = {};
 
-      await Promise.all(LOCAL_TELEMETRIA_STATIONS.map(async (slug) => {
-        try {
-          const response = await fetch(`/api/telemetria-local?station=${slug}&days=${days}`);
-          const json: TelemetriaApiResponse = await response.json();
-
-          if (!response.ok) {
-            if (response.status === 503) {
-              if (cancelled) return;
-              newReadings[slug] = [];
-              newSources[slug] = {
-                source: json.source || 'Indisponível',
-                fetchedAt: json.fetchedAt,
-                observedAt: json.waterLevel?.observedAt,
-                anaCode: json.anaCode,
-                hydrologicalStatus: json.hydrologicalStatus,
-              };
-              return;
-            }
-            throw new Error(json.error || `HTTP ${response.status}`);
-          }
-
-          if (cancelled) return;
-
-          if (json.waterLevel?.data && json.waterLevel.data.length > 0) {
-            newReadings[slug] = enrichWithAgeAndTrend(json.waterLevel.data.map(toCurrentReading).sort((a: CurrentReading, b: CurrentReading) => a.time - b.time));
-          } else {
-            newReadings[slug] = [];
-          }
-          newSources[slug] = {
-            source: json.source,
+      if (!response.ok) {
+        if (response.status === 503) {
+          // Mantém histórico acumulado mesmo sem nova leitura
+          setSources(prev => ({ ...prev, [slug]: {
+            source: json.source || 'Indisponível',
             fetchedAt: json.fetchedAt,
             observedAt: json.waterLevel?.observedAt,
             anaCode: json.anaCode,
             hydrologicalStatus: json.hydrologicalStatus,
-          };
-        } catch (err) {
-          if (cancelled) return;
-          newErrors[slug] = err instanceof Error ? err.message : 'Erro desconhecido';
-          newReadings[slug] = [];
+          }}));
+          return;
         }
-      }));
-
-      if (mountedRef.current) {
-        setAllReadings(newReadings);
-        setErrors(newErrors);
-        setSources(newSources);
-        setLoading(false);
+        throw new Error(json.error || `HTTP ${response.status}`);
       }
-    };
 
-    doFetchAll();
-    const interval = setInterval(doFetchAll, 5 * 60 * 1000);
+      if (json.waterLevel?.data && json.waterLevel.data.length > 0) {
+        const fresh = json.waterLevel.data.map(toCurrentReading).sort((a: CurrentReading, b: CurrentReading) => a.time - b.time);
+        // Acumula em vez de substituir — mantém histórico para projeção
+        const merged = mergeHistory(slug, fresh);
+        setAllReadings(prev => ({ ...prev, [slug]: enrichWithAgeAndTrend(merged) }));
+      }
+      setSources(prev => ({ ...prev, [slug]: {
+        source: json.source,
+        fetchedAt: json.fetchedAt,
+        observedAt: json.waterLevel?.observedAt,
+        anaCode: json.anaCode,
+        hydrologicalStatus: json.hydrologicalStatus,
+      }}));
+    } catch (err) {
+      if (!mountedRef.current) return;
+      setErrors(prev => ({ ...prev, [slug]: err instanceof Error ? err.message : 'Erro desconhecido' }));
+    } finally {
+      if (mountedRef.current) {
+        pendingRef.current -= 1;
+        if (pendingRef.current === 0) setLoading(false);
+      }
+    }
+  }, [days]);
+
+  const fetchAll = useCallback(async () => {
+    if (!mountedRef.current) return;
+    setLoading(true);
+    pendingRef.current = LOCAL_TELEMETRIA_STATIONS.length;
+    LOCAL_TELEMETRIA_STATIONS.forEach(slug => fetchOneStation(slug));
+  }, [fetchOneStation]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    // Carrega histórico do localStorage após hidratação (client-only)
+    const init: Record<string, CurrentReading[]> = {};
+    LOCAL_TELEMETRIA_STATIONS.forEach(slug => {
+      const stored = loadHistory(slug);
+      if (stored.length > 0) init[slug] = stored;
+    });
+    if (Object.keys(init).length > 0) setAllReadings(init);
+
+    fetchAll();
+    const interval = setInterval(fetchAll, 5 * 60 * 1000);
     return () => {
-      cancelled = true;
       mountedRef.current = false;
       clearInterval(interval);
     };
-  }, [days]);
+  }, [fetchAll]);
 
   return { readings: allReadings, loading, errors, sources, refetch: fetchAll };
 }

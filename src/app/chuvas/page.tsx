@@ -1,362 +1,366 @@
 'use client';
 import React, { useState, useEffect, useMemo } from 'react';
-import { Droplets, CloudRain, Clock, MapPin, RefreshCw, ShieldAlert, AlertCircle, CheckCircle } from 'lucide-react';
+import {
+  Droplets, CloudRain, Cloud, Sun, CloudDrizzle,
+  MapPin, RefreshCw, ShieldAlert, TrendingUp, Clock,
+} from 'lucide-react';
 import { MUNICIPIOS_METEO, WeatherForecastResult, getOpenMeteoForecast } from '@/lib/services/openMeteoService';
-import { useRainfall, RainfallReading } from '@/lib/hooks/useWaterLevel';
+import { useRainfall } from '@/lib/hooks/useWaterLevel';
 import { useNow } from '@/lib/hooks/useNow';
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Line } from 'recharts';
+import {
+  BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Cell,
+} from 'recharts';
 
-const STATION_SLUG_TO_METEO: Record<string, string> = {
-  'natividade-rj': 'natividade',
-  'porciuncula-rj': 'porciuncula',
-  'carangola-mg': 'carangola',
-  'itaperuna-rj': 'natividade', // fallback - mesma região
-  'patrocinio-do-muriae-mg': 'carangola',
-  'cardoso-moreira-rj': 'porciuncula',
+// ---------------------------------------------------------------------------
+// Config
+// ---------------------------------------------------------------------------
+
+const STATION_MAP: Record<string, { name: string; state: string; meteoSlug: string }> = {
+  'natividade-rj':         { name: 'Natividade',          state: 'RJ', meteoSlug: 'natividade' },
+  'porciuncula-rj':        { name: 'Porciúncula',          state: 'RJ', meteoSlug: 'porciuncula' },
+  'carangola-mg':          { name: 'Carangola',            state: 'MG', meteoSlug: 'carangola' },
+  'itaperuna-rj':          { name: 'Itaperuna',            state: 'RJ', meteoSlug: 'natividade' },
+  'patrocinio-do-muriae-mg':{ name: 'Patrocínio do Muriaé', state: 'MG', meteoSlug: 'carangola' },
+  'cardoso-moreira-rj':    { name: 'Cardoso Moreira',      state: 'RJ', meteoSlug: 'porciuncula' },
 };
 
-// Nomes de exibição das estações (para o seletor)
-const STATION_DISPLAY: Record<string, { name: string; state: string }> = {
-  'natividade-rj': { name: 'Natividade', state: 'RJ' },
-  'porciuncula-rj': { name: 'Porciúncula', state: 'RJ' },
-  'carangola-mg': { name: 'Carangola', state: 'MG' },
-  'itaperuna-rj': { name: 'Itaperuna', state: 'RJ' },
-  'patrocinio-do-muriae-mg': { name: 'Patrocínio do Muriaé', state: 'MG' },
-  'cardoso-moreira-rj': { name: 'Cardoso Moreira', state: 'RJ' },
-};
+function rainColor(mm: number) {
+  if (mm === 0) return '#cbd5e1';
+  if (mm < 2)   return '#7dd3fc';
+  if (mm < 5)   return '#38bdf8';
+  if (mm < 15)  return '#0ea5e9';
+  if (mm < 30)  return '#f59e0b';
+  return '#ef4444';
+}
 
-function formatTime(t: number) {
-  return new Date(t).toLocaleString('pt-BR', {
-    timeZone: 'America/Sao_Paulo',
-    day: '2-digit',
-    month: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit'
+function rainLabel(mm24h: number) {
+  if (mm24h === 0) return { text: 'Sem chuva', color: 'text-slate-500', bg: 'bg-slate-100' };
+  if (mm24h < 5)   return { text: 'Chuva fraca', color: 'text-sky-700', bg: 'bg-sky-50' };
+  if (mm24h < 20)  return { text: 'Chuva moderada', color: 'text-blue-700', bg: 'bg-blue-50' };
+  if (mm24h < 50)  return { text: 'Chuva forte', color: 'text-amber-700', bg: 'bg-amber-50' };
+  return { text: 'Chuva muito forte', color: 'text-red-700', bg: 'bg-red-50' };
+}
+
+function ForecastIcon({ mm, prob }: { mm: number; prob: number }) {
+  if (mm > 10 || prob > 70) return <CloudRain className="w-6 h-6 text-blue-500" />;
+  if (mm > 2 || prob > 40)  return <CloudDrizzle className="w-6 h-6 text-sky-400" />;
+  if (mm > 0 || prob > 20)  return <Cloud className="w-6 h-6 text-slate-400" />;
+  return <Sun className="w-6 h-6 text-amber-400" />;
+}
+
+function formatHour(ts: number) {
+  return new Date(ts).toLocaleTimeString('pt-BR', {
+    timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit',
   });
 }
 
-function formatDate(t: number) {
-  return new Date(t).toLocaleDateString('pt-BR', {
-    timeZone: 'America/Sao_Paulo',
-    day: '2-digit',
-    month: '2-digit'
+function formatDayShort(ts: number) {
+  return new Date(ts).toLocaleDateString('pt-BR', {
+    timeZone: 'America/Sao_Paulo', weekday: 'short', day: '2-digit', month: '2-digit',
   });
 }
+
+// ---------------------------------------------------------------------------
+// Componente: stat card
+// ---------------------------------------------------------------------------
+
+function StatCard({
+  label, value, unit, sub, accent = false, warning = false,
+}: { label: string; value: string; unit: string; sub?: string; accent?: boolean; warning?: boolean }) {
+  return (
+    <div className={`rounded-xl p-5 flex flex-col gap-1 border ${
+      warning ? 'bg-amber-50 border-amber-200' :
+      accent  ? 'bg-teal-50 border-teal-200' :
+                'bg-white border-slate-200'
+    }`}>
+      <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</span>
+      <div className="flex items-end gap-1">
+        <span className={`text-3xl font-black ${warning ? 'text-amber-700' : accent ? 'text-teal-700' : 'text-slate-800'}`}>
+          {value}
+        </span>
+        <span className={`text-sm font-semibold mb-1 ${warning ? 'text-amber-500' : accent ? 'text-teal-500' : 'text-slate-400'}`}>
+          {unit}
+        </span>
+      </div>
+      {sub && <span className="text-xs text-slate-400">{sub}</span>}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Componente: tooltip customizado
+// ---------------------------------------------------------------------------
+
+function CustomTooltip({ active, payload, label }: { active?: boolean; payload?: Array<{ value: number; name: string }>; label?: string }) {
+  if (!active || !payload?.length) return null;
+  return (
+    <div className="bg-white border border-slate-200 rounded-lg shadow-lg px-3 py-2 text-xs">
+      <p className="font-semibold text-slate-700 mb-1">{label}</p>
+      {payload.map((p, i) => (
+        <p key={i} className="text-slate-600">
+          {p.name}: <strong>{Number(p.value).toFixed(1)} mm</strong>
+        </p>
+      ))}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Página principal
+// ---------------------------------------------------------------------------
 
 export default function ChuvasPage() {
-  const [stationSlug, setStationSlug] = useState('natividade-rj');
-  const [period, setPeriod] = useState('168'); // 7 dias
+  const [slug, setSlug] = useState('natividade-rj');
+  const [period, setPeriod] = useState('48');
   const [fc, setFc] = useState<WeatherForecastResult | null>(null);
-  const [weatherLoading, setWeatherLoading] = useState(true);
+  const [fcLoading, setFcLoading] = useState(true);
   const now = useNow();
 
-  const { readings, loading, error, sourceInfo, refetch } = useRainfall(stationSlug, period === 'custom' ? 7 : Number(period) / 24);
+  const { readings, loading, refetch } = useRainfall(slug, Number(period) / 24);
+  const { meteoSlug } = STATION_MAP[slug];
 
-  const municipio = MUNICIPIOS_METEO.find(m => m.slug === STATION_SLUG_TO_METEO[stationSlug]);
-  const stationName = MUNICIPIOS_METEO.find(m => m.slug === STATION_SLUG_TO_METEO[stationSlug])?.name || stationSlug;
-
-  // Buscar previsão do tempo
   useEffect(() => {
-    let active = true;
-    getOpenMeteoForecast(STATION_SLUG_TO_METEO[stationSlug] || 'natividade').then((d) => {
-      if (active) {
-        setFc(d);
-        setWeatherLoading(false);
+    let alive = true;
+    setFcLoading(true);
+    getOpenMeteoForecast(meteoSlug).then(d => { if (alive) { setFc(d); setFcLoading(false); } });
+    return () => { alive = false; };
+  }, [meteoSlug]);
+
+  // Métricas rápidas
+  const acc24h = useMemo(() =>
+    readings.filter(r => r.time >= now - 86_400_000 && r.quality === 'good')
+            .reduce((s, r) => s + r.value, 0)
+  , [readings, now]);
+
+  const acc1h = useMemo(() =>
+    readings.filter(r => r.time >= now - 3_600_000 && r.quality === 'good')
+            .reduce((s, r) => s + r.value, 0)
+  , [readings, now]);
+
+  const lastUpdate = useMemo(() => {
+    const last = readings[readings.length - 1];
+    return last ? formatHour(last.time) : null;
+  }, [readings]);
+
+  const label = rainLabel(acc24h);
+
+  // Dados do gráfico: observado (últimas 48h) + previsão (próximas 24h)
+  const chartData = useMemo(() => {
+    const obs = readings
+      .filter(r => r.quality === 'good')
+      .map(r => ({
+        time: formatHour(r.time),
+        obs: r.value,
+        forecast: null as number | null,
+        ts: r.time,
+      }));
+
+    const futureFc = fc?.hourly
+      .filter(h => h.timestamp > now)
+      .slice(0, 24)
+      .map(h => ({
+        time: formatHour(h.timestamp),
+        obs: null as number | null,
+        forecast: h.precipitation,
+        ts: h.timestamp,
+      })) || [];
+
+    return [...obs.slice(-48), ...futureFc];
+  }, [readings, fc, now]);
+
+  // Dias da previsão (próximos 7 dias agrupados)
+  const dailyForecast = useMemo(() => {
+    if (!fc) return [];
+    const byDay = new Map<string, { precip: number; maxProb: number; ts: number }>();
+    fc.hourly.filter(h => h.timestamp > now).forEach(h => {
+      const key = new Date(h.timestamp).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+      const existing = byDay.get(key);
+      if (!existing) {
+        byDay.set(key, { precip: h.precipitation, maxProb: h.precipitationProbability, ts: h.timestamp });
+      } else {
+        existing.precip += h.precipitation;
+        existing.maxProb = Math.max(existing.maxProb, h.precipitationProbability);
       }
     });
-    return () => { active = false; };
-  }, [stationSlug]);
-
-  // Preparar dados para gráfico de chuva observada
-  const observedChartData = useMemo(() =>
-    readings.map(r => ({
-      time: formatTime(r.time),
-      precip: r.value,
-      quality: r.quality,
-    }))
-  , [readings]);
-
-  // Preparar dados para gráfico de previsão
-  const forecastChartData = useMemo(() =>
-    fc?.hourly.slice(0, 48).map((h) => ({
-      time: `${new Date(h.timestamp).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} ${new Date(h.timestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`,
-      precip: h.precipitation,
-    })) || []
-  , [fc]);
-
-  const handleStationChange = (newSlug: string) => {
-    if (newSlug !== stationSlug) {
-      setStationSlug(newSlug);
-      setWeatherLoading(true);
-    }
-  };
-
-  const handlePeriodChange = (newPeriod: string) => {
-    if (newPeriod !== period) {
-      setPeriod(newPeriod);
-    }
-  };
-
-  const hasObservedData = readings.length > 0;
-  const latestReading = readings[readings.length - 1];
-  const accumulated24h = readings
-    .filter(r => r.time >= now - 24 * 60 * 60 * 1000)
-    .reduce((sum, r) => sum + (r.quality === 'good' ? r.value : 0), 0);
+    return Array.from(byDay.entries()).slice(0, 7).map(([, v]) => v);
+  }, [fc, now]);
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-      <div className="space-y-2 border-b border-slate-200 pb-5">
-        <div className="flex items-center space-x-2 text-teal-700 text-xs font-bold uppercase tracking-wider">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-7">
+
+      {/* Cabeçalho */}
+      <div className="space-y-1 border-b border-slate-200 pb-5">
+        <div className="flex items-center gap-2 text-teal-700 text-xs font-bold uppercase tracking-wider">
           <Droplets className="w-4 h-4" />
           <span>Pluviometria & Meteorologia</span>
         </div>
-        <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">Chuvas Observadas e Previsão</h1>
-        <p className="text-slate-600 text-base max-w-3xl">
-          Acompanhamento dos volumes na bacia do Rio Muriaé. Pluviometria oficial ANA (sensores em solo) e previsão Open-Meteo (CC BY 4.0).
+        <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">Chuvas na Bacia</h1>
+        <p className="text-slate-500 text-sm max-w-2xl">
+          Volume observado (ANA) e previsão para os próximos dias (Open-Meteo).
         </p>
       </div>
 
-      <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div className="flex items-center space-x-2 text-slate-700 text-sm font-semibold">
-          <MapPin className="w-4 h-4 text-teal-600" />
-          <span>Estação:</span>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {Object.entries(STATION_DISPLAY).map(([slug, info]) => (
-            <button
-              key={slug}
-              onClick={() => handleStationChange(slug)}
-              className={`px-4 py-2 rounded-lg text-xs font-bold ${stationSlug === slug ? 'bg-teal-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}
-            >
-              {info.name}/{info.state}
-            </button>
-          ))}
-        </div>
+      {/* Selector de cidade */}
+      <div className="flex flex-wrap gap-2">
+        {Object.entries(STATION_MAP).map(([s, info]) => (
+          <button
+            key={s}
+            onClick={() => setSlug(s)}
+            className={`flex items-center gap-1.5 px-4 py-2 rounded-full text-sm font-semibold transition-colors border ${
+              slug === s
+                ? 'bg-teal-600 text-white border-teal-600 shadow-sm'
+                : 'bg-white text-slate-600 border-slate-200 hover:border-teal-400 hover:text-teal-700'
+            }`}
+          >
+            <MapPin className="w-3.5 h-3.5" />
+            {info.name}
+            <span className={`text-xs ${slug === s ? 'text-teal-200' : 'text-slate-400'}`}>{info.state}</span>
+          </button>
+        ))}
       </div>
 
-      <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div className="flex items-center space-x-2 text-slate-700 text-sm font-semibold">
-          <Clock className="w-4 h-4 text-teal-600" />
-          <span>Período:</span>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {[
-            ['6', '6h'],
-            ['12', '12h'],
-            ['24', '24h'],
-            ['168', '7 dias'],
-            ['custom', 'Personalizado']
-          ].map(([v, l]) => (
-            <button
-              key={v}
-              onClick={() => handlePeriodChange(v)}
-              className={`px-4 py-2 rounded-lg text-xs font-bold ${period === v ? 'bg-teal-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}
-            >
-              {l}
-            </button>
-          ))}
-        </div>
+      {/* Métricas principais */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <StatCard
+          label="Choveu nas últimas 24h"
+          value={loading ? '…' : acc24h.toFixed(1)}
+          unit="mm"
+          sub={label.text}
+          accent={acc24h > 0}
+          warning={acc24h >= 30}
+        />
+        <StatCard
+          label="Última hora"
+          value={loading ? '…' : acc1h.toFixed(1)}
+          unit="mm"
+          sub={lastUpdate ? `Atualizado ${lastUpdate}` : 'Sem dados'}
+        />
+        <StatCard
+          label="Previsão próx. 24h"
+          value={fcLoading ? '…' : (fc?.accumulated.next24h ?? 0).toFixed(1)}
+          unit="mm"
+          sub="Open-Meteo"
+        />
+        <StatCard
+          label="Previsão próx. 48h"
+          value={fcLoading ? '…' : (fc?.accumulated.next48h ?? 0).toFixed(1)}
+          unit="mm"
+          sub="Open-Meteo"
+        />
       </div>
 
-      <div className="bg-amber-50 border border-amber-200 p-4 rounded-xl flex items-start space-x-3 text-xs sm:text-sm text-amber-900">
-        <ShieldAlert className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
-        <p><strong>Aviso:</strong> Previsões numéricas não substituem pluviômetros físicos e não servem isoladamente para alertas de inundação. Dados ANA: Fase 1 — cobertura parcial.</p>
-      </div>
-
-      {/* Resumo: Chuva Observada vs Previsão */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {/* CHUVA OBSERVADA - AGORA COM DADOS REAIS */}
-        <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 space-y-4 flex flex-col justify-between">
-          <div className="space-y-3">
-            <div className="flex items-center space-x-3">
-              <div className={`p-2 rounded-lg ${hasObservedData ? 'bg-teal-600 text-white' : 'bg-slate-300 text-slate-600'}`}>
-                <Droplets className="w-5 h-5" />
-              </div>
-              <h2 className="text-lg font-bold">Chuva Observada (Solo)</h2>
-            </div>
-            <p className="text-sm text-slate-600">Volume registrado por pluviômetros telemétricos da ANA (HidroWebService).</p>
+      {/* Gráfico: observado + previsão */}
+      <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
+        <div className="flex items-center justify-between flex-wrap gap-3">
+          <div>
+            <h2 className="text-base font-bold text-slate-900">Chuva Observada + Previsão</h2>
+            <p className="text-xs text-slate-400">Barras sólidas = ANA (medido) · barras claras = previsão (Open-Meteo)</p>
           </div>
-
-          {loading ? (
-            <div className="bg-slate-50 p-4 rounded-lg border border-slate-200 text-center">
-              <div className="animate-pulse text-teal-600">Carregando dados da ANA...</div>
-            </div>
-          ) : error ? (
-            <div className="bg-red-50 p-4 rounded-lg border border-red-200 text-red-800 text-xs">
-              <strong>Erro:</strong> {error}
-              <br />
-              <span className="text-red-600">Verifique credenciais ANA ou tente novamente.</span>
-            </div>
-          ) : !hasObservedData ? (
-            <div className="bg-slate-50 p-4 rounded-lg border border-slate-200 text-xs text-slate-600">
-              <strong>Estado:</strong> Sem dados no período selecionado.
-              <br />
-              <span className="text-slate-500">Esta estação pode não ter sensor pluviométrico ativo ou não transmitiu dados.</span>
-            </div>
-          ) : (
-            <>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="bg-teal-50 p-4 rounded-lg border border-teal-200">
-                  <p className="text-xs text-teal-700">Última medição</p>
-                  <p className="text-2xl font-bold text-teal-900">{latestReading?.value.toFixed(1) || '—'} mm</p>
-                  <p className="text-xs text-teal-600">{latestReading ? formatTime(latestReading.time) : '—'}</p>
-                </div>
-                <div className="bg-blue-50 p-4 rounded-lg border border-blue-200">
-                  <p className="text-xs text-blue-700">Acumulado 24h</p>
-                  <p className="text-2xl font-bold text-blue-900">{accumulated24h.toFixed(1)} mm</p>
-                  <p className="text-xs text-blue-600">{readings.filter(r => r.quality === 'good').length} leituras boas</p>
-                </div>
-              </div>
-              <div className="bg-white p-3 rounded-lg border border-slate-200 text-xs text-slate-600">
-                <strong>Fonte:</strong> {sourceInfo?.source || 'ANA HidroWebService'}
-                <br />
-                <strong>Consultado em:</strong> {sourceInfo?.fetchedAt ? new Date(sourceInfo.fetchedAt).toLocaleString('pt-BR') : '—'}
-                <br />
-                <strong>Medição em:</strong> {sourceInfo?.observedAt ? new Date(sourceInfo.observedAt).toLocaleString('pt-BR') : '—'}
-                <br />
-                <strong>Código ANA:</strong> {sourceInfo?.stationCode || '—'}
-              </div>
-            </>
-          )}
-        </div>
-
-        {/* PREVISÃO OPEN-METEO */}
-        <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 space-y-4 flex flex-col justify-between">
-          <div className="space-y-3">
-            <div className="flex items-center space-x-3">
-              <div className="p-2 bg-slate-900 text-teal-400 rounded-lg">
-                <CloudRain className="w-5 h-5" />
-              </div>
-              <h2 className="text-lg font-bold">Previsão Open-Meteo</h2>
-            </div>
-            <div className="text-xs text-slate-500 flex items-center space-x-2">
-              <Clock className="w-3.5 h-3.5" />
-              <span>{fc?.fetchedAt ? new Date(fc.fetchedAt).toLocaleString('pt-BR') : weatherLoading ? 'Carregando...' : '—'}</span>
-            </div>
-          </div>
-          <div className="grid grid-cols-4 gap-2">
-            <div className="bg-slate-50 p-2 rounded text-center">
-              <span className="text-xs text-slate-500 block">6h</span>
-              <span className="font-bold">{weatherLoading ? '...' : `${fc?.accumulated.next6h ?? 0}mm`}</span>
-            </div>
-            <div className="bg-slate-50 p-2 rounded text-center">
-              <span className="text-xs text-slate-500 block">12h</span>
-              <span className="font-bold">{weatherLoading ? '...' : `${fc?.accumulated.next12h ?? 0}mm`}</span>
-            </div>
-            <div className="bg-slate-50 p-2 rounded text-center">
-              <span className="text-xs text-slate-500 block">24h</span>
-              <span className="font-bold text-teal-700">{weatherLoading ? '...' : `${fc?.accumulated.next24h ?? 0}mm`}</span>
-            </div>
-            <div className="bg-slate-50 p-2 rounded text-center">
-              <span className="text-xs text-slate-500 block">48h</span>
-              <span className="font-bold">{weatherLoading ? '...' : `${fc?.accumulated.next48h ?? 0}mm`}</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* GRÁFICO COMPARATIVO: Observado vs Previsto */}
-      <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 space-y-4">
-        <div className="flex items-center justify-between flex-wrap gap-2">
-          <h3 className="text-lg font-bold">Série: Chuva Observada vs Previsão (48h)</h3>
           <div className="flex items-center gap-2">
+            <div className="flex gap-1">
+              {[['24', '24h'], ['48', '48h'], ['168', '7 dias']].map(([v, l]) => (
+                <button
+                  key={v}
+                  onClick={() => setPeriod(v)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                    period === v ? 'bg-teal-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  {l}
+                </button>
+              ))}
+            </div>
             <button
               onClick={refetch}
-              className="min-h-11 px-4 py-2 border rounded bg-teal-600 text-white hover:bg-teal-700 text-sm"
               disabled={loading}
+              className="p-2 rounded-lg border border-slate-200 hover:bg-slate-50 transition-colors"
+              title="Atualizar"
             >
-              {loading ? 'Atualizando...' : 'Atualizar agora'}
+              <RefreshCw className={`w-4 h-4 text-teal-600 ${loading ? 'animate-spin' : ''}`} />
             </button>
-            <RefreshCw className={`w-4 h-4 text-teal-600 ${loading ? 'animate-spin' : ''}`} />
           </div>
         </div>
 
-        {(loading || weatherLoading) && !hasObservedData ? (
-          <div className="h-60 flex items-center justify-center text-slate-400 text-sm">Carregando...</div>
+        {loading && chartData.length === 0 ? (
+          <div className="h-64 flex items-center justify-center text-slate-400 text-sm">
+            <RefreshCw className="w-4 h-4 animate-spin mr-2" /> Carregando dados…
+          </div>
+        ) : chartData.length === 0 ? (
+          <div className="h-64 flex flex-col items-center justify-center text-slate-400 gap-2">
+            <Cloud className="w-8 h-8" />
+            <span className="text-sm">Sem registros no período para esta estação.</span>
+          </div>
         ) : (
-          <div className="h-80 w-full">
+          <div className="h-72 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={observedChartData.length > 0 ? observedChartData : forecastChartData}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+              <BarChart data={chartData} barGap={1}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
                 <XAxis
                   dataKey="time"
-                  stroke="#64748b"
+                  stroke="#94a3b8"
                   fontSize={10}
-                  interval={observedChartData.length > 0 ? 'preserveStartEnd' : 5}
-                  tickFormatter={(v) => v}
+                  interval="preserveStartEnd"
+                  tickLine={false}
                 />
-                <YAxis stroke="#64748b" fontSize={10} unit=" mm" />
-                <Tooltip
-                  labelFormatter={(v) => v}
-                  formatter={(value, name) => [value !== undefined && value !== '' && value !== null ? Number(value).toFixed(1) : '—', name || '']}
-                />
-                {observedChartData.length > 0 && (
-                  <>
-                    <Bar
-                      dataKey="precip"
-                      name="Observado (ANA)"
-                      fill="#0d9488"
-                      radius={[4, 4, 0, 0]}
-                    />
-                    <Line
-                      type="stepAfter"
-                      dataKey="precip"
-                      name="Observado - Qualidade"
-                      stroke="#0d9488"
-                      strokeWidth={2}
-                      dot={{ r: 3, strokeWidth: 2 }}
-                    />
-                  </>
-                )}
-                {forecastChartData.length > 0 && observedChartData.length === 0 && (
-                  <Bar
-                    dataKey="precip"
-                    name="Previsão (Open-Meteo)"
-                    fill="#64748b"
-                    radius={[4, 4, 0, 0]}
-                    opacity={0.7}
-                  />
-                )}
+                <YAxis stroke="#94a3b8" fontSize={10} unit=" mm" width={45} tickLine={false} axisLine={false} />
+                <Tooltip content={<CustomTooltip />} />
+                <Bar dataKey="obs" name="Observado (ANA)" radius={[3, 3, 0, 0]} maxBarSize={16}>
+                  {chartData.map((entry, i) => (
+                    <Cell key={i} fill={rainColor(entry.obs ?? 0)} />
+                  ))}
+                </Bar>
+                <Bar dataKey="forecast" name="Previsão" fill="#bae6fd" radius={[3, 3, 0, 0]} maxBarSize={16} opacity={0.85} />
               </BarChart>
             </ResponsiveContainer>
           </div>
         )}
-
-        {/* Legenda de qualidade */}
-        {hasObservedData && (
-          <div className="flex flex-wrap gap-4 text-xs text-slate-600 border-t border-slate-200 pt-4">
-            <div className="flex items-center gap-2">
-              <div className="w-3 h-3 bg-teal-600 rounded" />
-              <span>Chuva Observada (ANA)</span>
-            </div>
-            {forecastChartData.length > 0 && (
-              <div className="flex items-center gap-2">
-                <div className="w-3 h-3 bg-slate-400 rounded" style={{opacity: 0.7}} />
-                <span>Previsão (Open-Meteo)</span>
-              </div>
-            )}
-            <div className="flex items-center gap-2">
-              <AlertCircle className="w-3 h-3 text-amber-600" />
-              <span>suspect = qualidade suspeita (ANA)</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <CheckCircle className="w-3 h-3 text-teal-600" />
-              <span>good = qualidade validada (ANA)</span>
-            </div>
-          </div>
-        )}
-
-        {!hasObservedData && forecastChartData.length > 0 && (
-          <p className="text-xs text-slate-600 border-t border-slate-200 pt-4">
-            Exibindo apenas previsão Open-Meteo. Dados observados indisponíveis para esta estação/período.
-          </p>
-        )}
-
-        <p className="text-xs text-slate-500">
-          Horários de Brasília • mm • Fonte observada: ANA HidroWebService (telemetria oficial) • Fonte prevista: Open-Meteo (CC BY 4.0).
-          Qualidade ANA: verde=good (consistência), âmbar=suspect. Nenhum dado simulado.
-        </p>
       </div>
+
+      {/* Previsão 7 dias */}
+      {dailyForecast.length > 0 && (
+        <div className="space-y-3">
+          <div className="flex items-center gap-2">
+            <TrendingUp className="w-4 h-4 text-teal-600" />
+            <h2 className="text-base font-bold text-slate-900">Previsão — Próximos 7 dias</h2>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+            {dailyForecast.map((day, i) => (
+              <div key={i} className="bg-white rounded-xl border border-slate-200 p-3 flex flex-col items-center gap-1.5 text-center shadow-sm">
+                <span className="text-xs font-semibold text-slate-500 capitalize">
+                  {formatDayShort(day.ts)}
+                </span>
+                <ForecastIcon mm={day.precip} prob={day.maxProb} />
+                <span className="text-lg font-black text-slate-800">{day.precip.toFixed(0)}</span>
+                <span className="text-xs text-slate-400">mm</span>
+                <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
+                  day.maxProb > 60 ? 'bg-blue-100 text-blue-700' :
+                  day.maxProb > 30 ? 'bg-sky-50 text-sky-600' :
+                  'bg-slate-100 text-slate-500'
+                }`}>
+                  {day.maxProb}% chance
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Rodapé informativo */}
+      <div className="flex flex-col sm:flex-row gap-3 pt-2 border-t border-slate-100 text-xs text-slate-400">
+        <div className="flex items-start gap-1.5">
+          <Clock className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+          <span>Dados observados: ANA HidroWebService (telemetria oficial, atualização horária).</span>
+        </div>
+        <div className="flex items-start gap-1.5">
+          <CloudRain className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+          <span>Previsão: Open-Meteo (CC BY 4.0). Horários de Brasília.</span>
+        </div>
+        <div className="flex items-start gap-1.5 sm:ml-auto">
+          <ShieldAlert className="w-3.5 h-3.5 mt-0.5 shrink-0 text-amber-500" />
+          <span className="text-amber-600">Não substitui alertas oficiais da Defesa Civil.</span>
+        </div>
+      </div>
+
     </div>
   );
 }

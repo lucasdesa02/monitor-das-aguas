@@ -31,16 +31,7 @@ export function Footer() {
                 <Link href="/" className="hover:text-teal-400 transition-colors">Visão Geral & Situação</Link>
               </li>
               <li>
-                <Link href="/estacoes" className="hover:text-teal-400 transition-colors">Estações Preliminares</Link>
-              </li>
-              <li>
-                <Link href="/cameras" className="hover:text-teal-400 transition-colors">Câmeras Públicas</Link>
-              </li>
-              <li>
                 <Link href="/chuvas" className="hover:text-teal-400 transition-colors">Chuvas Observadas</Link>
-              </li>
-              <li>
-                <Link href="/mapa" className="hover:text-teal-400 transition-colors">Mapa da Bacia</Link>
               </li>
               <li>
                 <Link href="/historico" className="hover:text-teal-400 transition-colors">Histórico de Eventos</Link>

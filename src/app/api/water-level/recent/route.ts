@@ -6,6 +6,7 @@ import {
 import { fetchINEARealTimeData } from '@/lib/services/hydrologySources';
 import { getCurrentThresholdLevel } from '@/lib/hydrology/riverThresholds';
 import { fetchSnirhStation } from '@/lib/services/snirh';
+import { pushHistory, getHistory, HistoricalPoint } from '@/lib/services/serverReadingHistory';
 
 export const maxDuration = 60;
 
@@ -124,24 +125,39 @@ export async function GET(request: Request) {
       }
     }
 
-    // 3. Para TODAS as estações: se ANA e INEA falharam, tenta SNIRH OWS como fallback (1 ponto)
+    // 3. Para TODAS as estações: se ANA e INEA falharam, tenta SNIRH OWS como fallback
     if (series.length === 0) {
       try {
         const snirh = await fetchSnirhStation(stationCode);
         if (snirh?.waterLevelCm !== null && snirh) {
-          series = [{
+          const freshPoint: HistoricalPoint = {
             stationCode: String(stationCode),
             observedAt: snirh.observedAt,
             updatedAt: new Date().toISOString(),
             valueCm: snirh.waterLevelCm!,
             quality: 'good',
             provenance: 'official',
-          }];
+          };
+          // Acumula no histórico servidor — retorna série completa
+          pushHistory(stationSlug, [freshPoint]);
+          series = getHistory(stationSlug, days);
+          if (series.length === 0) series = [freshPoint]; // segurança
           seriesSource = `SNIRH OWS — ${snirh.stationName}`;
         }
       } catch {
         // SNIRH fallback opcional
       }
+    } else {
+      // ANA ou INEA retornaram dados — acumula também para enriquecer histórico
+      const pts: HistoricalPoint[] = series.map(p => ({
+        stationCode: p.stationCode,
+        observedAt: p.observedAt,
+        updatedAt: p.updatedAt,
+        valueCm: p.valueCm,
+        quality: p.quality,
+        provenance: 'official' as const,
+      }));
+      pushHistory(stationSlug, pts);
     }
 
     if (series.length === 0) {

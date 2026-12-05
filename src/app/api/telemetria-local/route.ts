@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { fetchSnirhStation } from '@/lib/services/snirh';
 import { getCurrentThresholdLevel } from '@/lib/hydrology/riverThresholds';
+import { pushHistory, getHistory, HistoricalPoint } from '@/lib/services/serverReadingHistory';
 
 export const maxDuration = 30;
 
@@ -69,14 +70,24 @@ export async function GET(request: Request) {
       ? (getCurrentThresholdLevel(snirh.waterLevelCm, stationSlug) ?? 'unknown')
       : 'unknown';
 
-    const waterLevelData = snirh.waterLevelCm !== null ? [{
-      stationCode: String(stationCode),
-      observedAt: snirh.observedAt,
-      updatedAt: new Date().toISOString(),
-      valueCm: snirh.waterLevelCm,
-      quality: 'good' as const,
-      provenance: 'official' as const,
-    }] : [];
+    // Acumula histórico de nível no servidor — SNIRH retorna apenas 1 ponto,
+    // mas ao acumular entre requisições construímos série suficiente para projeção.
+    let waterLevelHistory: HistoricalPoint[] = [];
+    if (snirh.waterLevelCm !== null) {
+      const freshPoint: HistoricalPoint = {
+        stationCode: String(stationCode),
+        observedAt: snirh.observedAt,
+        updatedAt: new Date().toISOString(),
+        valueCm: snirh.waterLevelCm,
+        quality: 'good',
+        provenance: 'official',
+      };
+      pushHistory(stationSlug, [freshPoint]);
+      waterLevelHistory = getHistory(stationSlug, days);
+      if (waterLevelHistory.length === 0) waterLevelHistory = [freshPoint];
+    }
+
+    const waterLevelData = waterLevelHistory;
 
     const rainfallData = snirh.rainfallMm !== null ? [{
       stationCode: String(stationCode),
@@ -107,7 +118,7 @@ export async function GET(request: Request) {
       rainfall: rainfallData.length > 0 ? { data: rainfallData, observedAt: snirh.observedAt } : null,
       flowRate: flowRateData.length > 0 ? { data: flowRateData, observedAt: snirh.observedAt } : null,
       fetchedAt: new Date().toISOString(),
-      note: `Dados SNIRH OWS para ${snirh.stationName}. Nível: ${snirh.waterLevelCm ?? '—'} cm, Chuva: ${snirh.rainfallMm ?? '—'} mm, Vazão: ${snirh.flowRateM3s ?? '—'} m³/s`,
+      note: `Dados SNIRH OWS para ${snirh.stationName}. Nível: ${snirh.waterLevelCm ?? '—'} cm (${waterLevelData.length} ponto(s) histórico(s)), Chuva: ${snirh.rainfallMm ?? '—'} mm, Vazão: ${snirh.flowRateM3s ?? '—'} m³/s`,
     }, {
       headers: { 'Cache-Control': 'public, max-age=300, stale-while-revalidate=600' },
     });

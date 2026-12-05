@@ -27,6 +27,7 @@ import {
 } from '@/lib/hooks/useWaterLevel';
 import { useNow } from '@/lib/hooks/useNow';
 import { getThresholds } from '@/lib/hydrology/riverThresholds';
+import { computeFloodProjection } from '@/lib/hydrology/floodProjection';
 import { getOpenMeteoForecast } from '@/lib/services/openMeteoService';
 import {
   Waves,
@@ -208,6 +209,13 @@ export function CurrentMonitoring() {
     };
   };
 
+  // Mapa de cotas de referência para todas as estações (usado na projeção upstream)
+  const allThresholds = useMemo(() =>
+    Object.fromEntries(
+      MUNICIPALITIES_CONFIG.map(m => [m.slug, getThresholds(m.slug)])
+    ),
+  []);
+
   // Preparação dos dados para a série do gráfico
   const currentStation = CURRENT_STATIONS.find(s => s.slug === selectedSlug) || CURRENT_STATIONS[0];
   const stationThresholds = getThresholds(selectedSlug);
@@ -299,6 +307,11 @@ export function CurrentMonitoring() {
           // Variação e tendência 1h
           const var1h = stationReadings.length > 1 ? variation(stationReadings, 1, null) : null;
 
+          // Projeção de transbordo
+          const projection = thresholds && now
+            ? computeFloodProjection(mun.slug, stationReadings, thresholds, now, combinedReadings, allThresholds)
+            : null;
+
           // Cálculo do Gauge visual de cota
           const maxScaleM = thresholds ? Math.max(thresholds.flood * 1.15, (currentLevelM || 0) * 1.1) : 6.0;
           const currentPercent = currentLevelM ? Math.min(100, Math.max(0, (currentLevelM / maxScaleM) * 100)) : 0;
@@ -335,7 +348,22 @@ export function CurrentMonitoring() {
                 <span className="flex items-center gap-1">
                   <Clock className="w-3.5 h-3.5 text-slate-400" />
                   {sourceInfo?.observedAt ? `Medido às ${formattedObs.time} (${formattedObs.date})` : 'Aguardando telemetria'}
-                  {dataAge && dataAge.ageMinutes > 0 && ` (há ${dataAge.ageMinutes} min)`}
+                  {sourceInfo?.observedAt && now > 0 && (() => {
+                    const totalSec = Math.floor((now - new Date(sourceInfo.observedAt).getTime()) / 1000);
+                    if (totalSec <= 0) return null;
+                    const s = totalSec % 60;
+                    const totalMin = Math.floor(totalSec / 60);
+                    const m = totalMin % 60;
+                    const totalH = Math.floor(totalMin / 60);
+                    const h = totalH % 24;
+                    const d = Math.floor(totalH / 24);
+                    const str = d > 0
+                      ? `${d}d ${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`
+                      : h > 0
+                      ? `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`
+                      : `${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+                    return ` (há ${str})`;
+                  })()}
                 </span>
                 {dataAge?.badge && (
                   <span className={`px-2 py-0.5 rounded text-[11px] font-semibold border ${dataAge.color}`}>
@@ -486,6 +514,164 @@ export function CurrentMonitoring() {
                 </span>
                 {mun.anaCode && <span className="text-[11px] text-slate-500">Cód. {mun.anaCode}</span>}
               </div>
+
+              {/* Dinâmica do Nível */}
+              {projection && (() => {
+                const { trend, isAboveFlood, willFlood, hoursToFlood, estimatedFloodAt,
+                        hoursToNormal, estimatedNormalAt, ratePerHour, stateStartedAt,
+                        method, confidence, basedOnReadings, windowHours, upstreamWarning } = projection;
+
+                // Duração do estado atual (atualiza com now)
+                const stateDurationMs = stateStartedAt && now ? now - stateStartedAt : null;
+                const fmtDuration = (ms: number): string => {
+                  const totalSec = Math.floor(ms / 1000);
+                  const s = totalSec % 60;
+                  const totalMin = Math.floor(totalSec / 60);
+                  const m = totalMin % 60;
+                  const totalH = Math.floor(totalMin / 60);
+                  const h = totalH % 24;
+                  const d = Math.floor(totalH / 24);
+                  if (d > 0) return `${d}d ${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+                  if (h > 0) return `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+                  return `${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+                };
+                const fmtTime = (ts: number) =>
+                  `${new Date(ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' })} de ${new Date(ts).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', timeZone: 'America/Sao_Paulo' })}`;
+                const fmtHours = (h: number) =>
+                  h < 1 ? `~${Math.round(h * 60)} min` : `~${h.toFixed(1)}h`;
+
+                // Cor do painel
+                const panelColor =
+                  isAboveFlood && trend === 'rising'   ? 'bg-red-50 border-red-300' :
+                  isAboveFlood                          ? 'bg-orange-50 border-orange-200' :
+                  willFlood && (hoursToFlood ?? 99) <= 12 ? 'bg-red-50 border-red-200' :
+                  willFlood                             ? 'bg-orange-50 border-orange-200' :
+                  upstreamWarning                       ? 'bg-amber-50 border-amber-200' :
+                  trend === 'falling'                   ? 'bg-sky-50 border-sky-200' :
+                  trend === 'stable'                    ? 'bg-emerald-50 border-emerald-200' :
+                  'bg-slate-50 border-slate-200';
+
+                return (
+                  <div className={`rounded-xl px-3.5 py-2.5 border text-xs space-y-1 ${panelColor}`}>
+                    <div className="flex items-center gap-1.5 font-bold text-slate-700 uppercase tracking-wide text-[10px]">
+                      <TrendingUp className="w-3 h-3" />
+                      Dinâmica do Nível
+                      {confidence === 'low' && method !== 'none' && (
+                        <span className="font-normal text-slate-400">(estimativa preliminar)</span>
+                      )}
+                    </div>
+
+                    {/* ── Acima da cota + subindo ── */}
+                    {isAboveFlood && trend === 'rising' && (
+                      <div className="space-y-0.5">
+                        <p className="font-bold text-red-700">🔴 ACIMA DA COTA · ainda subindo</p>
+                        <p className="text-red-600">
+                          +{ratePerHour!.toFixed(1)} cm/h
+                          {stateDurationMs && <span className="ml-1 font-mono text-red-500"> há {fmtDuration(stateDurationMs)}</span>}
+                        </p>
+                      </div>
+                    )}
+
+                    {/* ── Acima da cota + descendo ── */}
+                    {isAboveFlood && trend === 'falling' && (
+                      <div className="space-y-0.5">
+                        <p className="font-bold text-orange-700">🟠 ACIMA DA COTA · descendo</p>
+                        <p className="text-orange-600">
+                          {ratePerHour!.toFixed(1)} cm/h
+                          {hoursToNormal !== null && estimatedNormalAt !== null && (
+                            <span className="ml-1">· normaliza em {fmtHours(hoursToNormal)} (≈{fmtTime(estimatedNormalAt)})</span>
+                          )}
+                          {stateDurationMs && <span className="ml-1 font-mono text-orange-500"> há {fmtDuration(stateDurationMs)}</span>}
+                        </p>
+                      </div>
+                    )}
+
+                    {/* ── Acima da cota + estável ── */}
+                    {isAboveFlood && trend === 'stable' && (
+                      <div className="space-y-0.5">
+                        <p className="font-bold text-orange-700">🟡 ACIMA DA COTA · estável</p>
+                        <p className="text-orange-600">
+                          ±{Math.abs(ratePerHour ?? 0).toFixed(1)} cm/h
+                          {stateDurationMs && <span className="ml-1 font-mono"> há {fmtDuration(stateDurationMs)}</span>}
+                        </p>
+                      </div>
+                    )}
+
+                    {/* ── Subindo, pode transbordar ── */}
+                    {!isAboveFlood && willFlood && hoursToFlood !== null && hoursToFlood > 0 && (
+                      <div className="space-y-0.5">
+                        <p className={`font-semibold ${hoursToFlood <= 6 ? 'text-red-700' : hoursToFlood <= 24 ? 'text-orange-700' : 'text-amber-700'}`}>
+                          ⬆ Subindo · pode transbordar em <strong>{fmtHours(hoursToFlood)}</strong>
+                          {estimatedFloodAt && <span className="ml-1 font-normal text-slate-600">(≈{fmtTime(estimatedFloodAt)})</span>}
+                        </p>
+                        <p className={hoursToFlood <= 6 ? 'text-red-500' : 'text-orange-500'}>
+                          +{ratePerHour!.toFixed(1)} cm/h
+                          {stateDurationMs && <span className="ml-1 font-mono"> subindo há {fmtDuration(stateDurationMs)}</span>}
+                        </p>
+                      </div>
+                    )}
+
+                    {/* ── Subindo, sem risco imediato (> 48h) ── */}
+                    {!isAboveFlood && trend === 'rising' && !willFlood && (
+                      <p className="text-amber-700 font-medium">
+                        ⬆ Subindo: +{ratePerHour!.toFixed(1)} cm/h
+                        {stateDurationMs && <span className="ml-1 font-mono text-amber-500"> há {fmtDuration(stateDurationMs)}</span>}
+                        <span className="ml-1 text-slate-500 font-normal">· sem risco nas próximas 48h</span>
+                      </p>
+                    )}
+
+                    {/* ── Descendo ── */}
+                    {!isAboveFlood && trend === 'falling' && (
+                      <p className="text-sky-700 font-medium">
+                        ⬇ Descendo: {ratePerHour!.toFixed(1)} cm/h
+                        {stateDurationMs && <span className="ml-1 font-mono text-sky-500"> há {fmtDuration(stateDurationMs)}</span>}
+                        {hoursToNormal !== null && estimatedNormalAt !== null && (
+                          <span className="ml-1 text-slate-500 font-normal">· normaliza em {fmtHours(hoursToNormal)} (≈{fmtTime(estimatedNormalAt)})</span>
+                        )}
+                      </p>
+                    )}
+
+                    {/* ── Estável ── */}
+                    {!isAboveFlood && trend === 'stable' && (
+                      <p className="text-emerald-700 font-medium">
+                        → Estável
+                        {ratePerHour !== null && <span className="text-emerald-600"> ±{Math.abs(ratePerHour).toFixed(1)} cm/h</span>}
+                        {stateDurationMs && <span className="ml-1 font-mono text-emerald-500"> há {fmtDuration(stateDurationMs)}</span>}
+                      </p>
+                    )}
+
+                    {/* ── Dados insuficientes ── */}
+                    {method === 'none' && !upstreamWarning && (
+                      <p className="text-slate-400">
+                        — Acumulando histórico
+                        {stationReadings.length > 0
+                          ? ` (${stationReadings.length} leitura${stationReadings.length > 1 ? 's' : ''} — aguardando próximo ciclo SNIRH)`
+                          : ' — aguardando primeira leitura'}
+                      </p>
+                    )}
+
+                    {/* ── Aviso upstream ── */}
+                    {upstreamWarning && (
+                      <p className={`font-medium ${isAboveFlood || willFlood ? 'text-red-600' : 'text-amber-700'}`}>
+                        🌊 Onda de <strong>{upstreamWarning.label}</strong> chegando em ~{upstreamWarning.travelHours}h
+                        <span className="ml-1 font-normal text-slate-500">
+                          (upstream: +{upstreamWarning.ratePerHour.toFixed(1)} cm/h · {upstreamWarning.currentLevelM.toFixed(2)}m · {(upstreamWarning.floodFraction * 100).toFixed(0)}% da cota)
+                        </span>
+                      </p>
+                    )}
+
+                    {/* Rodapé com metadados */}
+                    {basedOnReadings > 0 && (
+                      <p className="text-[10px] text-slate-400 pt-0.5 border-t border-slate-100">
+                        {basedOnReadings} leitura{basedOnReadings !== 1 ? 's' : ''} ·{' '}
+                        {method === 'linear' ? 'extrapolação linear' : method === 'upstream' ? 'propagação upstream' : '—'}
+                        {windowHours != null && windowHours > 6 && ` · janela ${windowHours.toFixed(0)}h`}
+                        {upstreamWarning && ' + aviso upstream'}
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Botões de Ação do Card */}
               <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-xs">

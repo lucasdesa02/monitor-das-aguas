@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Waves, Menu, X, Activity, MapPin, Droplets, BookOpen, Clock, Video } from 'lucide-react';
+import { Waves, Menu, X, Activity, Droplets, BookOpen, Clock } from 'lucide-react';
 
 export function Header() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -11,10 +11,7 @@ export function Header() {
 
   const navItems = [
     { name: 'Visão Geral', href: '/', icon: Activity },
-    { name: 'Estações', href: '/estacoes', icon: MapPin },
-    { name: 'Câmeras', href: '/cameras', icon: Video },
     { name: 'Chuvas', href: '/chuvas', icon: Droplets },
-    { name: 'Mapa', href: '/mapa', icon: MapPin },
     { name: 'Histórico', href: '/historico', icon: Clock },
     { name: 'Metodologia', href: '/metodologia', icon: BookOpen },
   ];

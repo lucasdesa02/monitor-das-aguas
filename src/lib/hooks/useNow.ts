@@ -13,7 +13,7 @@ function subscribe(callback: () => void) {
     timer = setInterval(() => {
       now = Date.now();
       listeners.forEach((listener) => listener());
-    }, 30_000);
+    }, 1_000);
   }
   return () => {
     listeners.delete(callback);
