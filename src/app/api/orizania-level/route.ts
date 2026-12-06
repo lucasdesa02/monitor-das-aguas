@@ -4,8 +4,6 @@ import { NextResponse } from 'next/server'
 const GITHUB_RAW_URL =
   'https://raw.githubusercontent.com/lucasdesa02/monitor-das-aguas/camera-data/orizania-latest.json'
 
-export const revalidate = 900  // revalida a cada 15 min no cache do Next.js
-
 export async function GET() {
   try {
     const res = await fetch(GITHUB_RAW_URL, {
