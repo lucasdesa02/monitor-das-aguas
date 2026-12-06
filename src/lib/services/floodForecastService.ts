@@ -31,6 +31,7 @@ export const FLOOD_FORECAST_COORDS: Record<string, { lat: number; lon: number }>
   'itaperuna-rj':           { lat: -21.2075, lon: -41.8922 },
   'patrocinio-do-muriae-mg':{ lat: -21.1509, lon: -42.2148 },
   'cardoso-moreira-rj':     { lat: -21.4883, lon: -41.6167 },
+  'orizania-mg':            { lat: -20.1486, lon: -41.9739 },
 };
 
 export interface FloodRiskAssessment {

@@ -54,6 +54,14 @@ interface MunicipalityCardInfo {
   url: string;
   sourceDefault: string;
   anaCode?: string;
+  isCamera?: boolean;
+}
+
+interface CameraReading {
+  level_m: number | null;
+  timestamp: string | null;
+  confidence?: string;
+  error?: string;
 }
 
 const MUNICIPALITIES_CONFIG: MunicipalityCardInfo[] = [
@@ -65,6 +73,7 @@ const MUNICIPALITIES_CONFIG: MunicipalityCardInfo[] = [
   { slug: 'itaperuna-rj', name: 'Itaperuna', state: 'RJ', river: 'Rio Muriaé', url: 'https://alertadecheias.inea.rj.gov.br/', sourceDefault: 'INEA', anaCode: '58940000' },
   { slug: 'patrocinio-do-muriae-mg', name: 'Patrocínio do Muriaé', state: 'MG', river: 'Rio Muriaé', url: 'https://snirh.gov.br', sourceDefault: 'ANA', anaCode: '58920000' },
   { slug: 'cardoso-moreira-rj', name: 'Cardoso Moreira', state: 'RJ', river: 'Rio Muriaé', url: 'https://snirh.gov.br', sourceDefault: 'ANA', anaCode: '58960000' },
+  { slug: 'orizania-mg', name: 'Orizânia', state: 'MG', river: 'Afluente local', url: 'https://www.youtube.com/watch?v=69yVnUoXeLE', sourceDefault: 'Câmera', isCamera: true },
 ];
 
 const STATION_TO_METEO_KEY: Record<string, string> = {
@@ -76,6 +85,7 @@ const STATION_TO_METEO_KEY: Record<string, string> = {
   'itaperuna-rj': 'itaperuna',
   'patrocinio-do-muriae-mg': 'patrocinio-do-muriae',
   'cardoso-moreira-rj': 'cardoso-moreira',
+  'orizania-mg':        'orizania',
 };
 
 export function CurrentMonitoring() {
@@ -84,6 +94,7 @@ export function CurrentMonitoring() {
   const [from, setFrom] = useState<string>('');
   const [until, setUntil] = useState<string>('');
   const [weatherForecasts, setWeatherForecasts] = useState<Record<string, Awaited<ReturnType<typeof getOpenMeteoForecast>>>>({});
+  const [cameraReadings, setCameraReadings] = useState<Record<string, CameraReading>>({});
   const now = useNow();
   const mountedRef = useRef<boolean>(true);
 
@@ -185,6 +196,23 @@ export function CurrentMonitoring() {
     };
   }, []);
 
+  // Buscar nível da câmera de Orizânia
+  useEffect(() => {
+    const fetchCamera = async () => {
+      try {
+        const res = await fetch('/api/orizania-level');
+        if (!res.ok) return;
+        const data: CameraReading = await res.json();
+        setCameraReadings(prev => ({ ...prev, 'orizania-mg': data }));
+      } catch {
+        // silencioso
+      }
+    };
+    fetchCamera();
+    const interval = setInterval(fetchCamera, 15 * 60 * 1000);
+    return () => clearInterval(interval);
+  }, []);
+
   const refetchAll = () => {
     refetchPriority();
     refetchLocal();
@@ -262,12 +290,18 @@ export function CurrentMonitoring() {
       {/* Grid de Cards Unificados por Município */}
       <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
         {MUNICIPALITIES_CONFIG.map((mun) => {
+          const isCamera = !!mun.isCamera;
+          const cameraData = isCamera ? (cameraReadings[mun.slug] ?? null) : null;
+
           const stationReadings = combinedReadings[mun.slug] || [];
           const latestReading = stationReadings[stationReadings.length - 1];
           const sourceInfo = sources[mun.slug];
-          const err = errors[mun.slug];
-          const dataAge = getDataAgeInfo(sourceInfo?.observedAt);
-          const formattedObs = formatObservedTime(sourceInfo?.observedAt);
+          const err = isCamera ? null : errors[mun.slug];
+
+          // Para câmera: timestamp vem do JSON; para telemetria: da fonte
+          const observedAtStr = isCamera ? (cameraData?.timestamp ?? undefined) : sourceInfo?.observedAt;
+          const dataAge = getDataAgeInfo(observedAtStr);
+          const formattedObs = formatObservedTime(observedAtStr);
 
           // Cotas de referência
           const thresholds = getThresholds(mun.slug);
@@ -292,14 +326,16 @@ export function CurrentMonitoring() {
 
           // Vazão observada
           const observedFlow = localFlowRateReadings[mun.slug];
-          const latestFlow = observedFlow?.[observedFlow.length - 1];
+          const latestFlow = isCamera ? undefined : observedFlow?.[observedFlow.length - 1];
 
           // Previsão GloFAS
           const floodForecast = floodForecasts[mun.slug] ?? null;
 
           // Nível atual em metros e centímetros
-          const currentLevelCm = latestReading?.value ?? null;
-          const currentLevelM = currentLevelCm !== null ? currentLevelCm / 100 : null;
+          const currentLevelCm = isCamera ? null : (latestReading?.value ?? null);
+          const currentLevelM = isCamera
+            ? (cameraData?.level_m ?? null)
+            : (currentLevelCm !== null ? currentLevelCm / 100 : null);
 
           // Avaliação do status em relação às cotas
           let statusBadge = { label: 'Normal', color: 'bg-emerald-100 text-emerald-800 border-emerald-300', icon: CheckCircle };
@@ -346,7 +382,9 @@ export function CurrentMonitoring() {
                     <Waves className="w-3.5 h-3.5 text-teal-600 shrink-0" />
                     <span>{mun.river}</span>
                     <span className="text-slate-400">•</span>
-                    <span className="text-slate-500 font-medium">{sourceInfo?.source || mun.sourceDefault}</span>
+                    <span className="text-slate-500 font-medium">
+                      {isCamera ? '🎥 Câmera ao vivo' : (sourceInfo?.source || mun.sourceDefault)}
+                    </span>
                   </p>
                 </div>
                 <div className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold border ${statusBadge.color}`}>
@@ -359,9 +397,11 @@ export function CurrentMonitoring() {
               <div className="flex items-center justify-between text-xs text-slate-500">
                 <span className="flex items-center gap-1">
                   <Clock className="w-3.5 h-3.5 text-slate-400" />
-                  {sourceInfo?.observedAt ? `Medido às ${formattedObs.time} (${formattedObs.date})` : 'Aguardando telemetria'}
-                  {sourceInfo?.observedAt && now > 0 && (() => {
-                    const totalSec = Math.floor((now - new Date(sourceInfo.observedAt).getTime()) / 1000);
+                  {observedAtStr
+                    ? `${isCamera ? 'Câmera lida' : 'Medido'} às ${formattedObs.time} (${formattedObs.date})`
+                    : (isCamera ? 'Aguardando primeira leitura da câmera' : 'Aguardando telemetria')}
+                  {observedAtStr && now > 0 && (() => {
+                    const totalSec = Math.floor((now - new Date(observedAtStr).getTime()) / 1000);
                     if (totalSec <= 0) return null;
                     const s = totalSec % 60;
                     const totalMin = Math.floor(totalSec / 60);
@@ -524,11 +564,29 @@ export function CurrentMonitoring() {
                     <span className="text-slate-500">Variação 1h: estável ou aguardando leitura</span>
                   )}
                 </span>
-                {mun.anaCode && <span className="text-[11px] text-slate-500">Cód. {mun.anaCode}</span>}
+                {!isCamera && mun.anaCode && <span className="text-[11px] text-slate-500">Cód. {mun.anaCode}</span>}
+                {isCamera && (
+                  <a
+                    href="https://www.youtube.com/watch?v=69yVnUoXeLE"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[11px] text-red-600 hover:text-red-700 font-medium flex items-center gap-0.5"
+                  >
+                    ▶ Ver câmera ao vivo ↗
+                  </a>
+                )}
               </div>
 
-              {/* Dinâmica do Nível */}
-              {projection && (() => {
+              {/* Aviso de calibração pendente para câmera */}
+              {isCamera && cameraData?.error === 'not_detected' && (
+                <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-800 space-y-1">
+                  <p className="font-semibold">🔧 Calibração pendente</p>
+                  <p>O sistema ainda não conseguiu detectar o nível na câmera. Configure as variáveis <code>RULER_SCAN_X</code>, <code>RULER_Y_MAX</code> e <code>RULER_Y_MIN</code> no repositório GitHub após inspecionar o frame capturado.</p>
+                </div>
+              )}
+
+              {/* Dinâmica do Nível (apenas para estações com telemetria) */}
+              {!isCamera && projection && (() => {
                 const { trend, isAboveFlood, willFlood, hoursToFlood, estimatedFloodAt,
                         hoursToNormal, estimatedNormalAt, ratePerHour, stateStartedAt,
                         method, confidence, basedOnReadings, windowHours, upstreamWarning } = projection;

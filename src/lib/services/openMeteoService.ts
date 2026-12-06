@@ -15,6 +15,7 @@ export const MUNICIPIOS_METEO: MunicipalityCoordinates[] = [
   { name: 'Itaperuna',            state: 'RJ', latitude: -21.2075, longitude: -41.8922, slug: 'itaperuna' },
   { name: 'Patrocínio do Muriaé', state: 'MG', latitude: -21.1509, longitude: -42.2148, slug: 'patrocinio-do-muriae' },
   { name: 'Cardoso Moreira',      state: 'RJ', latitude: -21.4883, longitude: -41.6167, slug: 'cardoso-moreira' },
+  { name: 'Orizânia',            state: 'MG', latitude: -20.1486, longitude: -41.9739, slug: 'orizania' },
 ];
 
 export interface HourlyForecast {

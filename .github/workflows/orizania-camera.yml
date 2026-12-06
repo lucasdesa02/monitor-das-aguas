@@ -1,0 +1,87 @@
+name: Orizânia — Nível por Câmera
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'   # a cada 30 minutos
+  workflow_dispatch:           # execução manual
+
+permissions:
+  contents: write
+
+jobs:
+  capture-level:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do código principal
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Instalar Sharp (somente)
+        run: npm install --no-save --no-package-lock sharp
+
+      - name: Analisar frame da câmera
+        id: analyze
+        run: |
+          node scripts/analyze-orizania.mjs > /tmp/orizania-result.json 2>/tmp/orizania-log.txt
+          cat /tmp/orizania-log.txt || true
+
+          LEVEL=$(jq -r 'if .level_m != null then .level_m else empty end' /tmp/orizania-result.json 2>/dev/null || echo "")
+          CONFIDENCE=$(jq -r '.confidence // "unknown"' /tmp/orizania-result.json 2>/dev/null || echo "unknown")
+
+          echo "level=$LEVEL" >> $GITHUB_OUTPUT
+          echo "confidence=$CONFIDENCE" >> $GITHUB_OUTPUT
+
+          if [ -n "$LEVEL" ]; then
+            echo "Nível detectado: ${LEVEL}m (confiança: $CONFIDENCE)"
+          else
+            echo "Nível não detectado — câmera pode estar offline ou calibração pendente"
+          fi
+        env:
+          RULER_SCAN_X:    ${{ vars.RULER_SCAN_X }}
+          RULER_SCAN_WIDTH: ${{ vars.RULER_SCAN_WIDTH }}
+          RULER_Y_MAX:     ${{ vars.RULER_Y_MAX }}
+          RULER_Y_MIN:     ${{ vars.RULER_Y_MIN }}
+          RULER_M_MAX:     ${{ vars.RULER_M_MAX }}
+          RULER_M_MIN:     ${{ vars.RULER_M_MIN }}
+
+      - name: Publicar dados na branch camera-data
+        if: steps.analyze.outputs.level != ''
+        run: |
+          git config user.name  "Orizânia Camera Bot"
+          git config user.email "camera-bot@users.noreply.github.com"
+
+          TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          LEVEL="${{ steps.analyze.outputs.level }}"
+          CONFIDENCE="${{ steps.analyze.outputs.confidence }}"
+
+          # JSON de resultado
+          echo "{\"level_m\": $LEVEL, \"timestamp\": \"$TIMESTAMP\", \"confidence\": \"$CONFIDENCE\", \"source\": \"camera-youtube\"}" \
+            > /tmp/orizania-latest.json
+
+          # Buscar ou criar branch camera-data
+          if git fetch origin camera-data 2>/dev/null; then
+            git checkout camera-data
+          else
+            git checkout --orphan camera-data
+            git rm -rf . 2>/dev/null || true
+          fi
+
+          # Publicar JSON e (se existir) frame capturado
+          cp /tmp/orizania-latest.json orizania-latest.json
+          [ -f /tmp/orizania-frame.jpg ] && cp /tmp/orizania-frame.jpg frame-latest.jpg
+
+          git add orizania-latest.json frame-latest.jpg 2>/dev/null || git add orizania-latest.json
+
+          if git diff --staged --quiet; then
+            echo "Sem alteração nos dados"
+          else
+            git commit -m "dados: Orizânia ${LEVEL}m @ ${TIMESTAMP}"
+            git push origin camera-data
+            echo "Dados publicados na branch camera-data"
+          fi

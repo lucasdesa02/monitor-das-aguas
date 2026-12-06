@@ -78,6 +78,14 @@ export const RIVER_THRESHOLDS: Record<string, RiverThreshold> = {
     publishedAt: '2026-11',
     note: 'Cota de inundação oficial (SACE): 7,50 m (extravasamento urbano no Rio Muriaé).',
   },
+  'orizania-mg': {
+    attention: 1.50,
+    alert: 2.20,
+    flood: 3.00,
+    source: 'Leitura visual da régua na câmera ao vivo (YouTube) — estimativa do usuário (dez/2026)',
+    publishedAt: '2026-12',
+    note: 'Cotas estimadas a partir da régua observada na câmera de monitoramento. Sem confirmação altimétrica oficial. Monitoramento experimental via visão computacional.',
+  },
 };
 
 const THRESHOLD_ALIASES: Record<string, string> = {
@@ -88,6 +96,7 @@ const THRESHOLD_ALIASES: Record<string, string> = {
   'itaperuna': 'itaperuna-rj',
   'patrocinio-do-muriae': 'patrocinio-do-muriae-mg',
   'cardoso-moreira': 'cardoso-moreira-rj',
+  'orizania': 'orizania-mg',
 };
 
 /**
