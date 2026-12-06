@@ -1,12 +1,12 @@
 import React from 'react';
 import Link from 'next/link';
-import { ShieldAlert, ExternalLink, Waves } from 'lucide-react';
+import { ShieldAlert, ExternalLink, Waves, Phone } from 'lucide-react';
 
 export function Footer() {
   return (
     <footer className="bg-[#18323a] text-[#c3d2d1] border-t border-[#2d5053] text-sm mt-auto">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-8 mb-8">
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-8 mb-8">
           {/* Coluna 1: Identidade */}
           <div>
             <div className="flex items-center space-x-2 text-white font-bold text-base mb-3">
@@ -42,7 +42,30 @@ export function Footer() {
             </ul>
           </div>
 
-          {/* Coluna 3: Fontes e Instituições */}
+          {/* Coluna 3: Emergência */}
+          <div>
+            <h3 className="text-white font-semibold text-sm mb-3 flex items-center gap-1.5">
+              <Phone className="w-4 h-4 text-red-400" />
+              Emergência
+            </h3>
+            <ul className="space-y-3 text-xs">
+              <li className="flex items-center justify-between gap-3 bg-red-950/30 border border-red-900/40 rounded-md px-3 py-2">
+                <span className="text-slate-300">Bombeiros</span>
+                <a href="tel:193" className="text-red-400 font-bold text-base tracking-wide hover:text-red-300 transition-colors">193</a>
+              </li>
+              <li className="flex items-center justify-between gap-3 bg-orange-950/30 border border-orange-900/40 rounded-md px-3 py-2">
+                <span className="text-slate-300">Defesa Civil</span>
+                <a href="tel:199" className="text-orange-400 font-bold text-base tracking-wide hover:text-orange-300 transition-colors">199</a>
+              </li>
+              <li className="flex items-center justify-between gap-3 bg-blue-950/30 border border-blue-900/40 rounded-md px-3 py-2">
+                <span className="text-slate-300">SAMU</span>
+                <a href="tel:192" className="text-blue-400 font-bold text-base tracking-wide hover:text-blue-300 transition-colors">192</a>
+              </li>
+            </ul>
+            <p className="text-[10px] text-slate-500 mt-2">Válidos em todo o território nacional</p>
+          </div>
+
+          {/* Coluna 4: Fontes e Instituições */}
           <div>
             <h3 className="text-white font-semibold text-sm mb-3">Fontes Oficiais de Referência</h3>
             <ul className="space-y-2 text-xs">
