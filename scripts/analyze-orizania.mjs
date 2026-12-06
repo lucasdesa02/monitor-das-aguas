@@ -2,59 +2,107 @@
  * Análise de nível do rio em Orizânia/MG a partir da câmera do YouTube.
  * Saída: JSON em stdout  |  Logs de diagnóstico em stderr.
  *
- * Variáveis de ambiente (GitHub Actions vars — opcional, para calibração):
- *   RULER_SCAN_X      Coluna X central da régua (px). Padrão: auto-detectado.
- *   RULER_SCAN_WIDTH  Largura da faixa de análise (px). Padrão: 60.
- *   RULER_Y_MAX       Y pixel correspondente ao valor máximo da régua. Padrão: 10% da altura.
- *   RULER_Y_MIN       Y pixel correspondente ao valor mínimo da régua. Padrão: 90% da altura.
+ * Calibração padrão derivada da câmera da Defesa Civil de Orizânia/MG
+ * (imagem 1280×720px, régua amarela vertical).
+ *
+ * Variáveis de ambiente (GitHub Actions vars — para ajuste fino):
+ *   RULER_SCAN_X      Coluna X central da régua (px). Padrão: 448.
+ *   RULER_SCAN_WIDTH  Largura da faixa de análise (px). Padrão: 35.
+ *   RULER_Y_MAX       Y pixel correspondente a RULER_M_MAX. Padrão: 177.
+ *   RULER_Y_MIN       Y pixel correspondente a RULER_M_MIN. Padrão: 427.
  *   RULER_M_MAX       Metros no Y_MAX. Padrão: 3.0.
  *   RULER_M_MIN       Metros no Y_MIN. Padrão: 0.0.
  */
 
 import sharp from 'sharp'
-import { writeFileSync } from 'fs'
 
 const YOUTUBE_ID    = '69yVnUoXeLE'
 const THUMBNAIL_URL = `https://img.youtube.com/vi/${YOUTUBE_ID}/maxresdefault.jpg`
 const FRAME_PATH    = '/tmp/orizania-frame.jpg'
 
-// Calibração via env ou defaults
-const RULER_SCAN_X    = parseInt(process.env.RULER_SCAN_X    || '0', 10)
-const RULER_SCAN_WIDTH = parseInt(process.env.RULER_SCAN_WIDTH || '60', 10)
-const RULER_Y_MAX     = parseInt(process.env.RULER_Y_MAX     || '0', 10)  // 0 = auto
-const RULER_Y_MIN     = parseInt(process.env.RULER_Y_MIN     || '0', 10)  // 0 = auto
+// Calibração — valores padrão derivados da câmera real (1280×720)
+const RULER_SCAN_X    = parseInt(process.env.RULER_SCAN_X    || '448', 10)
+const RULER_SCAN_WIDTH = parseInt(process.env.RULER_SCAN_WIDTH || '35', 10)
+const RULER_Y_MAX     = parseInt(process.env.RULER_Y_MAX     || '177', 10)
+const RULER_Y_MIN     = parseInt(process.env.RULER_Y_MIN     || '427', 10)
 const RULER_M_MAX     = parseFloat(process.env.RULER_M_MAX   || '3.0')
 const RULER_M_MIN     = parseFloat(process.env.RULER_M_MIN   || '0.0')
 
-// --- Heurísticas de cor ---
+/**
+ * Detecta a superfície da água analisando o perfil de brilho da coluna da régua.
+ * Varre de baixo para cima e encontra a transição de "escuro" (água) para "claro" (régua seca).
+ * Mais robusto que detecção por cor, funciona tanto de dia quanto à noite.
+ */
+function findWaterSurface(data, width, height, channels, scanX, scanWidth, yTop, yBottom) {
+  const xStart = Math.max(0, scanX - Math.floor(scanWidth / 2))
+  const xEnd   = Math.min(width - 1, scanX + Math.floor(scanWidth / 2))
+  const span   = xEnd - xStart + 1
 
-function isWater(r, g, b) {
-  // Água turva/barrenta: tonalidade marrom-ocre
-  return r > 90 && g > 55 && b < 110 &&
-         r > g && r > b &&
-         (r - b) > 25 && r < 230 &&
-         (r - g) < 90  // não é amarelo puro
+  if (span <= 0) return null
+
+  // Perfil de brilho médio para cada linha na faixa da régua
+  const profile = []
+  for (let y = yTop; y <= yBottom; y++) {
+    let sum = 0
+    for (let x = xStart; x <= xEnd; x++) {
+      const idx = (y * width + x) * channels
+      sum += (data[idx] + data[idx + 1] + data[idx + 2]) / 3
+    }
+    profile.push({ y, brightness: sum / span })
+  }
+
+  process.stderr.write(
+    `Perfil de brilho — min: ${Math.min(...profile.map(p => p.brightness)).toFixed(1)} ` +
+    `max: ${Math.max(...profile.map(p => p.brightness)).toFixed(1)}\n`
+  )
+
+  // Estratégia 1: transição nítida de escuro (água) → claro (régua seca)
+  // Varre de baixo para cima, procura onde o brilho sobe significativamente
+  for (let i = profile.length - 1; i > 2; i--) {
+    const darkZone  = (profile[i].brightness + profile[Math.max(0, i-1)].brightness) / 2
+    const brightAbove = profile[Math.max(0, i-3)].brightness
+    if (darkZone < 90 && brightAbove > 130) {
+      process.stderr.write(`Transição água→régua em Y=${profile[i].y} (escuro=${darkZone.toFixed(0)}, claro=${brightAbove.toFixed(0)})\n`)
+      return profile[i].y
+    }
+  }
+
+  // Estratégia 2: encontrar a primeira linha escura vindo de baixo
+  // (funciona quando toda a régua está acima da água)
+  for (let i = profile.length - 1; i >= 0; i--) {
+    if (profile[i].brightness < 80) {
+      process.stderr.write(`Estratégia 2 — linha escura mais alta em Y=${profile[i].y}\n`)
+      return profile[i].y
+    }
+  }
+
+  // Estratégia 3: linha de brilho mínimo (água no ponto mais baixo visível)
+  const minBright = Math.min(...profile.map(p => p.brightness))
+  if (minBright < 110) {
+    const minEntry = profile.reduce((a, b) => a.brightness < b.brightness ? a : b)
+    process.stderr.write(`Estratégia 3 — brilho mínimo em Y=${minEntry.y} (${minBright.toFixed(0)})\n`)
+    return minEntry.y
+  }
+
+  return null
 }
 
-function isYellowRuler(r, g, b) {
-  // Régua amarela: R e G altos, B baixo
-  return r > 160 && g > 130 && b < 110 &&
-         Math.abs(r - g) < 70 &&
-         r > b * 1.8 && g > b * 1.5
-}
-
-// --- Auto-detecção da coluna da régua ---
-
+/**
+ * Auto-detecta a coluna X da régua buscando a faixa mais amarela.
+ * Usado apenas como fallback se RULER_SCAN_X não estiver definido.
+ */
 function detectRulerX(data, width, height, channels) {
   const colScore = new Float32Array(width)
-  const yStart = Math.floor(height * 0.15)
-  const yEnd   = Math.floor(height * 0.90)
+  const yStart   = Math.floor(height * 0.15)
+  const yEnd     = Math.floor(height * 0.80)
 
   for (let x = 0; x < width; x++) {
     let count = 0
     for (let y = yStart; y < yEnd; y++) {
       const idx = (y * width + x) * channels
-      if (isYellowRuler(data[idx], data[idx + 1], data[idx + 2])) count++
+      const r = data[idx], g = data[idx + 1], b = data[idx + 2]
+      // Amarelo: R e G altos, B baixo
+      if (r > 150 && g > 120 && b < 120 && r > b * 1.8) count++
     }
     colScore[x] = count
   }
@@ -64,54 +112,29 @@ function detectRulerX(data, width, height, channels) {
     if (colScore[x] > maxVal) { maxVal = colScore[x]; maxX = x }
   }
 
-  if (maxVal < 5) {
-    process.stderr.write('Aviso: coluna da régua não detectada automaticamente\n')
-    return null
-  }
-  process.stderr.write(`Régua detectada em X=${maxX} (score=${maxVal})\n`)
+  if (maxVal < 5) return null
+  process.stderr.write(`Régua auto-detectada em X=${maxX} (score=${maxVal})\n`)
   return maxX
 }
 
-// --- Detecção da superfície da água ---
-
-function findWaterSurface(data, width, height, channels, scanX, scanWidth, yTop, yBottom) {
-  const xStart = Math.max(0, scanX - Math.floor(scanWidth / 2))
-  const xEnd   = Math.min(width - 1, scanX + Math.floor(scanWidth / 2))
-  const span   = xEnd - xStart + 1
-
-  for (let y = yBottom; y >= yTop; y--) {
-    let waterPx = 0
-    for (let x = xStart; x <= xEnd; x++) {
-      const idx = (y * width + x) * channels
-      if (isWater(data[idx], data[idx + 1], data[idx + 2])) waterPx++
-    }
-    if (span > 0 && waterPx / span > 0.35) {
-      return y
-    }
-  }
-  return null
-}
-
-// --- Main ---
-
 async function main() {
-  // 1. Baixar thumbnail
+  // 1. Baixar thumbnail da live
   let buffer
   try {
     const res = await fetch(THUMBNAIL_URL, {
-      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; HydroMonitor/1.0; +https://github.com/lucasdesa02/monitor-das-aguas)' },
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; HydroMonitor/1.0)' },
       signal: AbortSignal.timeout(15_000),
     })
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     buffer = Buffer.from(await res.arrayBuffer())
-    process.stderr.write(`Thumbnail baixado: ${buffer.length} bytes\n`)
+    process.stderr.write(`Thumbnail: ${buffer.length} bytes\n`)
   } catch (err) {
     process.stderr.write(`Erro ao baixar thumbnail: ${err.message}\n`)
     process.stdout.write(JSON.stringify({ level_m: null, error: 'download_failed', confidence: 'none' }) + '\n')
-    process.exit(0)
+    return
   }
 
-  // 2. Decodificar e redimensionar
+  // 2. Decodificar e redimensionar para 1280px de largura
   let data, info
   try {
     ;({ data, info } = await sharp(buffer)
@@ -119,71 +142,66 @@ async function main() {
       .raw()
       .toBuffer({ resolveWithObject: true }))
 
-    // Salvar frame para inspeção/calibração
+    // Salvar frame para inspeção/calibração na branch camera-data
     await sharp(buffer).jpeg({ quality: 85 }).toFile(FRAME_PATH)
-    process.stderr.write(`Frame salvo em ${FRAME_PATH}\n`)
   } catch (err) {
     process.stderr.write(`Erro ao processar imagem: ${err.message}\n`)
     process.stdout.write(JSON.stringify({ level_m: null, error: 'image_error', confidence: 'none' }) + '\n')
-    process.exit(0)
+    return
   }
 
   const { width, height, channels } = info
-  process.stderr.write(`Dimensões: ${width}x${height}  channels=${channels}\n`)
+  process.stderr.write(`Dimensões: ${width}×${height}  channels=${channels}\n`)
+  process.stderr.write(`Calibração: X=${RULER_SCAN_X} ±${RULER_SCAN_WIDTH/2}  Y=[${RULER_Y_MAX}→${RULER_Y_MIN}]  Escala:[${RULER_M_MAX}m→${RULER_M_MIN}m]\n`)
 
-  // 3. Determinar X da régua
-  let scanX = RULER_SCAN_X > 0 ? RULER_SCAN_X : null
-  if (scanX === null) {
-    scanX = detectRulerX(data, width, height, channels) ?? Math.floor(width * 0.5)
+  // 3. Determinar X da régua (env ou auto-detecção como fallback)
+  let scanX = RULER_SCAN_X
+  if (scanX <= 0) {
+    scanX = detectRulerX(data, width, height, channels) ?? Math.floor(width / 2)
   }
-  process.stderr.write(`X de scan: ${scanX}  largura: ${RULER_SCAN_WIDTH}\n`)
 
-  // 4. Determinar faixa Y
-  const yTop    = RULER_Y_MAX > 0 ? RULER_Y_MAX : Math.floor(height * 0.10)
-  const yBottom = RULER_Y_MIN > 0 ? RULER_Y_MIN : Math.floor(height * 0.92)
-  process.stderr.write(`Faixa Y: ${yTop}..${yBottom}  Escala: ${RULER_M_MAX}m (topo) → ${RULER_M_MIN}m (base)\n`)
-
-  // 5. Encontrar superfície da água
-  const waterY = findWaterSurface(data, width, height, channels, scanX, RULER_SCAN_WIDTH, yTop, yBottom)
+  // 4. Detectar superfície da água por perfil de brilho
+  const waterY = findWaterSurface(data, width, height, channels, scanX, RULER_SCAN_WIDTH, RULER_Y_MAX, RULER_Y_MIN)
 
   if (waterY === null) {
-    process.stderr.write('Superfície da água não detectada. Câmera pode estar offline ou calibração necessária.\n')
-    process.stderr.write(`Dica: inspecione ${FRAME_PATH} e ajuste RULER_SCAN_X, RULER_Y_MAX, RULER_Y_MIN nas Variables do repo.\n`)
+    process.stderr.write('Superfície da água não detectada.\n')
+    process.stderr.write(`Dica: inspecione o frame salvo em ${FRAME_PATH} e ajuste as Variables do repo.\n`)
     process.stdout.write(JSON.stringify({ level_m: null, error: 'not_detected', confidence: 'none' }) + '\n')
-    process.exit(0)
+    return
   }
 
   process.stderr.write(`Superfície da água em Y=${waterY}\n`)
 
-  // 6. Converter Y → metros (interpolação linear)
-  const yRange = yBottom - yTop
+  // 5. Converter Y → metros (interpolação linear)
+  const yRange = RULER_Y_MIN - RULER_Y_MAX
   if (yRange <= 0) {
-    process.stderr.write('Erro: RULER_Y_MAX >= RULER_Y_MIN\n')
+    process.stderr.write('Erro de calibração: RULER_Y_MAX >= RULER_Y_MIN\n')
     process.stdout.write(JSON.stringify({ level_m: null, error: 'calib_error', confidence: 'none' }) + '\n')
-    process.exit(0)
+    return
   }
 
-  const fraction = (yBottom - waterY) / yRange  // 0 = base, 1 = topo
+  // fraction = 0 → fundo (RULER_M_MIN) | fraction = 1 → topo (RULER_M_MAX)
+  const fraction = (RULER_Y_MIN - waterY) / yRange
   const levelM   = RULER_M_MIN + fraction * (RULER_M_MAX - RULER_M_MIN)
   const rounded  = Math.round(levelM * 100) / 100
 
-  process.stderr.write(`Fração: ${fraction.toFixed(3)}  Nível calculado: ${rounded}m\n`)
+  process.stderr.write(`Fração=${fraction.toFixed(3)}  Nível=${rounded}m\n`)
 
-  // 7. Validar range plausível
+  // 6. Validar range plausível
   if (rounded < -0.5 || rounded > 6.0) {
-    process.stderr.write(`Nível fora do intervalo plausível (${rounded}m) — calibração necessária\n`)
-    process.stdout.write(JSON.stringify({ level_m: null, error: 'out_of_range', confidence: 'none', raw_m: rounded }) + '\n')
-    process.exit(0)
+    process.stderr.write(`Nível fora do intervalo plausível (${rounded}m)\n`)
+    process.stdout.write(JSON.stringify({ level_m: null, error: 'out_of_range', raw_m: rounded, confidence: 'none' }) + '\n')
+    return
   }
 
-  // 8. Confidence: se régua foi auto-detectada = medium, se calibrada = high
-  const confidence = (RULER_SCAN_X > 0 && RULER_Y_MAX > 0) ? 'high' : 'medium'
+  // Confiança: alta se calibrado via vars, média se usando defaults
+  const isCalibrated = process.env.RULER_SCAN_X || process.env.RULER_Y_MAX
+  const confidence = isCalibrated ? 'high' : 'medium'
 
   process.stdout.write(JSON.stringify({ level_m: rounded, confidence, source: 'camera-youtube' }) + '\n')
 }
 
 main().catch(err => {
-  process.stderr.write(`Erro fatal: ${err.message}\n${err.stack}\n`)
+  process.stderr.write(`Erro fatal: ${err.message}\n`)
   process.stdout.write(JSON.stringify({ level_m: null, error: 'fatal', confidence: 'none' }) + '\n')
-  process.exit(0)
 })
