@@ -55,12 +55,12 @@ export const RIVER_THRESHOLDS: Record<string, RiverThreshold> = {
     note: 'Monitoramento PCH Tombos Jusante no Rio Carangola.',
   },
   'itaperuna-rj': {
-    attention: 2.90,
-    alert: 3.40,
-    flood: 4.00,
-    source: 'SGB/CPRM (SACE Muriaé), INEA e Defesa Civil de Itaperuna',
-    publishedAt: '2026-11',
-    note: 'Cota de transbordamento oficial: 4,00 m na calha central do Rio Muriaé.',
+    attention: 3.79,
+    alert: 4.29,
+    flood: 4.89,
+    source: 'SACE-SGB (atenção 290cm, alerta 340cm, inundação 400cm) convertido para datum INEA adicionando offset +89cm (análise comparativa dez/2026, 4 leituras coincidentes, offset médio 88,75cm, variação ≤2cm)',
+    publishedAt: '2026-12',
+    note: 'ATENÇÃO: offset INEA−SACE de +89cm é preliminar. Confirmar com dados altimétricos oficiais das duas estações. Cotas em datum INEA/RJ (referencial da série exibida no site).',
   },
   'patrocinio-do-muriae-mg': {
     attention: 3.00,
