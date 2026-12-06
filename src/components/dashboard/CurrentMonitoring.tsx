@@ -66,14 +66,14 @@ interface CameraReading {
 
 const MUNICIPALITIES_CONFIG: MunicipalityCardInfo[] = [
   { slug: 'natividade-rj', name: 'Natividade', state: 'RJ', river: 'Rio Carangola', url: 'https://alertadecheias.inea.rj.gov.br/', sourceDefault: 'INEA', anaCode: '58934500' },
-  { slug: 'porciuncula-rj', name: 'Porciúncula', state: 'RJ', river: 'Rio Carangola', url: 'https://snirh.gov.br', sourceDefault: 'ANA', anaCode: '58934000' },
+  { slug: 'orizania-mg', name: 'Orizânia', state: 'MG', river: 'Rio Carangola', url: 'https://www.youtube.com/watch?v=69yVnUoXeLE', sourceDefault: 'Defesa Civil de Orizânia', isCamera: true },
   { slug: 'divino-mg', name: 'Divino', state: 'MG', river: 'Rio Carangola', url: 'https://snirh.gov.br', sourceDefault: 'ANA', anaCode: '58924000' },
   { slug: 'carangola-mg', name: 'Carangola', state: 'MG', river: 'Rio Carangola', url: 'https://snirh.gov.br', sourceDefault: 'ANA', anaCode: '58930000' },
   { slug: 'tombos-mg-jusante', name: 'Tombos', state: 'MG', river: 'Rio Carangola', url: 'https://snirh.gov.br', sourceDefault: 'ANA', anaCode: '58933000' },
+  { slug: 'porciuncula-rj', name: 'Porciúncula', state: 'RJ', river: 'Rio Carangola', url: 'https://snirh.gov.br', sourceDefault: 'ANA', anaCode: '58934000' },
   { slug: 'itaperuna-rj', name: 'Itaperuna', state: 'RJ', river: 'Rio Muriaé', url: 'https://alertadecheias.inea.rj.gov.br/', sourceDefault: 'INEA', anaCode: '58940000' },
   { slug: 'patrocinio-do-muriae-mg', name: 'Patrocínio do Muriaé', state: 'MG', river: 'Rio Muriaé', url: 'https://snirh.gov.br', sourceDefault: 'ANA', anaCode: '58920000' },
   { slug: 'cardoso-moreira-rj', name: 'Cardoso Moreira', state: 'RJ', river: 'Rio Muriaé', url: 'https://snirh.gov.br', sourceDefault: 'ANA', anaCode: '58960000' },
-  { slug: 'orizania-mg', name: 'Orizânia', state: 'MG', river: 'Rio Carangola', url: 'https://www.youtube.com/watch?v=69yVnUoXeLE', sourceDefault: 'Defesa Civil de Orizânia', isCamera: true },
 ];
 
 const STATION_TO_METEO_KEY: Record<string, string> = {
