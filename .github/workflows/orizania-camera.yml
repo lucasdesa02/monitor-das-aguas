@@ -22,8 +22,9 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Instalar Sharp (somente)
-        run: npm install --no-save --no-package-lock sharp
+      - name: Instalar Sharp
+        working-directory: scripts
+        run: npm install
 
       - name: Analisar frame da câmera
         id: analyze
