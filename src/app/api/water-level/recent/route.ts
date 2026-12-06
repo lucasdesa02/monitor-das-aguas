@@ -189,9 +189,11 @@ export async function GET(request: Request) {
     const latestLevelM = latest.valueCm / 100;
     const hydrologicalStatus = getCurrentThresholdLevel(latest.valueCm, stationSlug) ?? 'unknown';
 
-    const sourceLabel = ineaLatest
-      ? `${seriesSource} + INEA (última leitura)`
-      : seriesSource;
+    const sourceLabel = INEA_STATIONS.has(stationSlug)
+      ? 'INEA Alerta de Cheias'
+      : ineaLatest
+        ? `${seriesSource} + INEA (última leitura)`
+        : seriesSource;
 
     return NextResponse.json({
       stationSlug,
