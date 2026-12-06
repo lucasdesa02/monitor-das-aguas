@@ -114,7 +114,7 @@ export async function GET(request: Request) {
     return NextResponse.json({
       stationSlug,
       anaCode: stationCode,
-      source: `SNIRH OWS — ${latest?.stationName ?? stationSlug}`,
+      source: 'SNIRH OWS',
       hydrologicalStatus,
       period: { start: formatDate(startDate), end: formatDate(endDate) },
       count: waterLevelData.length,

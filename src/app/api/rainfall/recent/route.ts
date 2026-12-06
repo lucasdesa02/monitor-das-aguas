@@ -75,7 +75,7 @@ export async function GET(request: Request) {
     return NextResponse.json({
       stationSlug,
       stationCode,
-      source: `SNIRH OWS — ${snirh.stationName}`,
+      source: 'SNIRH OWS',
       period: { start: formatDate(startDate), end: formatDate(endDate) },
       count: data.length,
       data,
