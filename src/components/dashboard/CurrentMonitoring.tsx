@@ -378,11 +378,11 @@ export function CurrentMonitoring() {
               <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
                 <div>
                   <h3 className="text-xl font-bold text-slate-900">{mun.name}/{mun.state}</h3>
-                  <p className="text-xs text-slate-600 flex items-center gap-1 mt-0.5">
+                  <p className="text-xs text-slate-600 flex items-center gap-1 mt-0.5 whitespace-nowrap overflow-hidden">
                     <Waves className="w-3.5 h-3.5 text-teal-600 shrink-0" />
-                    <span>{mun.river}</span>
-                    <span className="text-slate-400">•</span>
-                    <span className="text-slate-500 font-medium">
+                    <span className="shrink-0">{mun.river}</span>
+                    <span className="text-slate-400 shrink-0">•</span>
+                    <span className="text-slate-500 font-medium truncate">
                       {isCamera ? mun.sourceDefault : (sourceInfo?.source || mun.sourceDefault)}
                     </span>
                   </p>
