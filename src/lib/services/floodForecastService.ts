@@ -41,12 +41,12 @@ export interface FloodRiskAssessment {
   score: number;
   dischargePeak5d: number | null;
   dischargeToday: number | null;
-  rain48h: number | null;
+  rain5d: number | null;
 }
 
 export function computeFloodRisk(
   forecast: FloodForecastResult | null,
-  rain48h: number | null,
+  rain5d: number | null,
   currentLevelM: number | null,
   thresholds: { attention: number; alert: number; flood: number } | null
 ): FloodRiskAssessment {
@@ -70,11 +70,11 @@ export function computeFloodRisk(
     else { reasons.push('rio estável'); }
   }
 
-  // 2. Precipitação prevista 48h (Open-Meteo)
-  if (rain48h != null) {
-    if (rain48h >= 50) { score += 3; reasons.push(`chuvas intensas (${rain48h.toFixed(0)}mm/48h)`); }
-    else if (rain48h >= 25) { score += 2; reasons.push(`chuvas moderadas (${rain48h.toFixed(0)}mm/48h)`); }
-    else if (rain48h >= 10) { score += 1; reasons.push(`chuvas leves (${rain48h.toFixed(0)}mm/48h)`); }
+  // 2. Precipitação acumulada 5 dias / 120h (Open-Meteo) — limiares para janela de 5 dias
+  if (rain5d != null) {
+    if (rain5d >= 100) { score += 3; reasons.push(`chuvas intensas (${rain5d.toFixed(0)}mm/5d)`); }
+    else if (rain5d >= 50)  { score += 2; reasons.push(`chuvas moderadas (${rain5d.toFixed(0)}mm/5d)`); }
+    else if (rain5d >= 20)  { score += 1; reasons.push(`chuvas leves (${rain5d.toFixed(0)}mm/5d)`); }
     else { reasons.push('tempo seco previsto'); }
   }
 
@@ -98,7 +98,7 @@ export function computeFloodRisk(
       (reasons.length > 1 ? ' + ' + reasons.slice(1).join(', ') : '')
     : 'Dados insuficientes para avaliação';
 
-  return { level, label, color, reason, score, dischargePeak5d, dischargeToday, rain48h };
+  return { level, label, color, reason, score, dischargePeak5d, dischargeToday, rain5d };
 }
 
 export async function fetchFloodForecast(stationSlug: string): Promise<FloodForecastResult | null> {

@@ -288,6 +288,8 @@ export function CurrentMonitoring() {
             rainSourceLabel = 'Previsão (Open-Meteo)';
           }
 
+          const rain5d: number | null = forecast?.accumulated.next120h ?? null;
+
           // Vazão observada
           const observedFlow = localFlowRateReadings[mun.slug];
           const latestFlow = observedFlow?.[observedFlow.length - 1];
@@ -695,7 +697,7 @@ export function CurrentMonitoring() {
 
                 const risk = computeFloodRisk(
                   floodForecast,
-                  rain24h,
+                  rain5d,
                   currentLevelM,
                   thresholds
                 );

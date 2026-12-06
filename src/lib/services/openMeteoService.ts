@@ -7,10 +7,14 @@ export interface MunicipalityCoordinates {
 }
 
 export const MUNICIPIOS_METEO: MunicipalityCoordinates[] = [
-  { name: 'Natividade', state: 'RJ', latitude: -21.0422, longitude: -41.9728, slug: 'natividade' },
-  { name: 'Porciúncula', state: 'RJ', latitude: -20.9678, longitude: -42.0411, slug: 'porciuncula' },
-  { name: 'Divino', state: 'MG', latitude: -20.6222, longitude: -42.1428, slug: 'divino' },
-  { name: 'Carangola', state: 'MG', latitude: -20.7328, longitude: -42.5186, slug: 'carangola' },
+  { name: 'Natividade',           state: 'RJ', latitude: -21.0422, longitude: -41.9728, slug: 'natividade' },
+  { name: 'Porciúncula',          state: 'RJ', latitude: -20.9678, longitude: -42.0411, slug: 'porciuncula' },
+  { name: 'Divino',               state: 'MG', latitude: -20.6222, longitude: -42.1428, slug: 'divino' },
+  { name: 'Carangola',            state: 'MG', latitude: -20.7328, longitude: -42.5186, slug: 'carangola' },
+  { name: 'Tombos',               state: 'MG', latitude: -20.9144, longitude: -42.0353, slug: 'tombos' },
+  { name: 'Itaperuna',            state: 'RJ', latitude: -21.2075, longitude: -41.8922, slug: 'itaperuna' },
+  { name: 'Patrocínio do Muriaé', state: 'MG', latitude: -21.1509, longitude: -42.2148, slug: 'patrocinio-do-muriae' },
+  { name: 'Cardoso Moreira',      state: 'RJ', latitude: -21.4883, longitude: -41.6167, slug: 'cardoso-moreira' },
 ];
 
 export interface HourlyForecast {
@@ -35,6 +39,7 @@ export interface WeatherForecastResult {
     next12h: number;
     next24h: number;
     next48h: number;
+    next120h: number;
   };
   error?: string;
 }
@@ -133,6 +138,7 @@ export async function getOpenMeteoForecast(municipalitySlug: string = 'natividad
       next12h: getSum(12),
       next24h: getSum(24),
       next48h: getSum(48),
+      next120h: getSum(120),
     };
 
     const result: WeatherForecastResult = {
@@ -163,7 +169,7 @@ export async function getOpenMeteoForecast(municipalitySlug: string = 'natividad
       source: 'Open-Meteo Forecast API (Fallback/Offline)',
       license: 'Creative Commons Attribution 4.0 (CC BY 4.0)',
       hourly: [],
-      accumulated: { next6h: 0, next12h: 0, next24h: 0, next48h: 0 },
+      accumulated: { next6h: 0, next12h: 0, next24h: 0, next48h: 0, next120h: 0 },
       error: errorMsg,
     };
 
