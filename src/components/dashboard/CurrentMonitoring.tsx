@@ -723,28 +723,10 @@ export function CurrentMonitoring() {
                     {/* Motivo em linguagem acessível */}
                     <p className="text-slate-700 font-medium leading-snug">{risk.reason}</p>
 
-                    {/* Métricas resumidas */}
-                    <div className="grid grid-cols-2 gap-2">
-                      <div className="bg-white/70 rounded-lg p-2 text-center">
-                        <span className="text-[10px] text-slate-500 block uppercase tracking-wide">Vazão hoje</span>
-                        <span className="text-sm font-black text-slate-900">
-                          {risk.dischargeToday != null ? `${risk.dischargeToday.toFixed(1)} m³/s` : '—'}
-                        </span>
-                        <span className="text-[10px] text-slate-400">GloFAS</span>
-                      </div>
-                      <div className="bg-white/70 rounded-lg p-2 text-center">
-                        <span className="text-[10px] text-slate-500 block uppercase tracking-wide">Pico 5 dias</span>
-                        <span className={`text-sm font-black ${risk.level === 'high' ? 'text-red-700' : risk.level === 'medium' ? 'text-amber-700' : 'text-emerald-700'}`}>
-                          {risk.dischargePeak5d != null ? `${risk.dischargePeak5d.toFixed(1)} m³/s` : '—'}
-                        </span>
-                        <span className="text-[10px] text-slate-400">GloFAS</span>
-                      </div>
-                    </div>
-
-                    {/* Sparkline vazão 5 dias */}
+                    {/* Sparkline tendência 5 dias */}
                     {future5.length > 0 && (
                       <div className="space-y-1">
-                        <span className="text-[10px] text-slate-500 uppercase tracking-wide">Vazão prevista (próximos 5 dias)</span>
+                        <span className="text-[10px] text-slate-500 uppercase tracking-wide">Tendência do rio (próximos 5 dias)</span>
                         <div className="flex items-end gap-0.5 h-9">
                           {future5.map((d, i) => {
                             const val = d.discharge ?? 0;
