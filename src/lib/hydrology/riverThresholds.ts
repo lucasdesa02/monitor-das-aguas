@@ -23,12 +23,12 @@ export interface RiverThreshold {
  */
 export const RIVER_THRESHOLDS: Record<string, RiverThreshold> = {
   'natividade-rj': {
-    attention: 3.80,
-    alert: 4.80,
-    flood: 5.03,
-    source: 'Atenção e Alerta: divulgação de fev/2026, confirmada pelo responsável do site em 02/11/2026; Transbordamento: INEA, página da estação (alertadecheias/214109320.html), conferido em 02/11/2026',
-    publishedAt: '2026-11',
-    note: 'Cota de transbordamento (INEA): 5,03 m. Alguns pontos da cidade alagam antes.',
+    attention: 4.05,
+    alert: 4.30,
+    flood: 5.15,
+    source: 'Defesa Civil de Natividade (atualizado dez/2026): atenção 4,05 m, alerta 4,30 m (ruas começam a ser invadidas), inundação 5,15 m',
+    publishedAt: '2026-12',
+    note: 'Cota de alerta (4,30 m): primeiras ruas começam a ser invadidas pelas águas.',
   },
   'porciuncula-rj': {
     attention: 3.80,
