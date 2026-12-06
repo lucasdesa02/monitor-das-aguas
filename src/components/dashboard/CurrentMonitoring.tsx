@@ -29,6 +29,7 @@ import { getThresholds } from '@/lib/hydrology/riverThresholds';
 import { computeFloodProjection } from '@/lib/hydrology/floodProjection';
 import { getOpenMeteoForecast } from '@/lib/services/openMeteoService';
 import { useAllFloodForecasts } from '@/lib/hooks/useFloodForecast';
+import { computeFloodRisk } from '@/lib/services/floodForecastService';
 import {
   Waves,
   Droplets,
@@ -682,81 +683,98 @@ export function CurrentMonitoring() {
                 );
               })()}
 
-              {/* Previsão GloFAS — Open-Meteo Flood API */}
-              {(floodForecast || floodLoading) && (() => {
+              {/* Probabilidade de Cheia — GloFAS + Open-Meteo cruzados */}
+              {(() => {
                 if (floodLoading && !floodForecast) {
                   return (
-                    <div className="rounded-xl bg-sky-50 border border-sky-200 px-3.5 py-2.5 text-xs text-sky-700 animate-pulse">
-                      Carregando previsão de vazão (GloFAS)…
+                    <div className="rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-xs text-slate-500 animate-pulse">
+                      Calculando probabilidade de cheia…
                     </div>
                   );
                 }
-                if (!floodForecast) return null;
 
-                const { today, peak7d, trend, days } = floodForecast;
-                const future7 = days.filter(d => !d.isPast).slice(0, 7);
-                const maxDischarge = Math.max(...future7.map(d => d.dischargeMax ?? d.discharge ?? 0), 0.01);
+                const risk = computeFloodRisk(
+                  floodForecast,
+                  rain24h,
+                  currentLevelM,
+                  thresholds
+                );
 
-                const trendColor = trend === 'rising' ? 'text-orange-700' : trend === 'falling' ? 'text-sky-700' : 'text-emerald-700';
-                const trendIcon = trend === 'rising' ? '⬆' : trend === 'falling' ? '⬇' : '→';
-                const panelBg = trend === 'rising' ? 'bg-orange-50 border-orange-200' : trend === 'falling' ? 'bg-sky-50 border-sky-200' : 'bg-slate-50 border-slate-200';
+                const future5 = floodForecast?.days.filter(d => !d.isPast).slice(0, 5) ?? [];
+                const maxDischarge = Math.max(...future5.map(d => d.discharge ?? 0), 0.01);
+
+                const panelBg =
+                  risk.level === 'high'   ? 'bg-red-50 border-red-200' :
+                  risk.level === 'medium' ? 'bg-amber-50 border-amber-200' :
+                                            'bg-emerald-50 border-emerald-200';
 
                 return (
-                  <div className={`rounded-xl px-3.5 py-2.5 border text-xs space-y-2 ${panelBg}`}>
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-slate-700 uppercase tracking-wide text-[10px] flex items-center gap-1">
-                        <Gauge className="w-3 h-3 text-sky-600" />
-                        Previsão de Vazão — GloFAS / Copernicus
+                  <div className={`rounded-xl px-3.5 py-3 border text-xs space-y-2.5 ${panelBg}`}>
+                    {/* Cabeçalho com badge de risco */}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-slate-700 uppercase tracking-wide text-[10px]">
+                        Probabilidade de Cheia — Próximos 5 Dias
                       </span>
-                      <span className={`font-semibold text-[11px] ${trendColor}`}>
-                        {trendIcon} {trend === 'rising' ? 'Subindo' : trend === 'falling' ? 'Descendo' : 'Estável'}
+                      <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold border ${risk.color}`}>
+                        {risk.label}
                       </span>
                     </div>
 
-                    <div className="flex items-end gap-3">
-                      <div>
-                        <span className="text-[10px] text-slate-500 block">Hoje</span>
-                        <span className="text-base font-black text-slate-900">
-                          {today?.discharge != null ? `${today.discharge.toFixed(1)} m³/s` : '—'}
+                    {/* Motivo em linguagem acessível */}
+                    <p className="text-slate-700 font-medium leading-snug">{risk.reason}</p>
+
+                    {/* Métricas resumidas */}
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="bg-white/70 rounded-lg p-2 text-center">
+                        <span className="text-[10px] text-slate-500 block uppercase tracking-wide">Vazão hoje</span>
+                        <span className="text-sm font-black text-slate-900">
+                          {risk.dischargeToday != null ? `${risk.dischargeToday.toFixed(1)} m³/s` : '—'}
                         </span>
+                        <span className="text-[10px] text-slate-400">GloFAS</span>
                       </div>
-                      {peak7d && (
-                        <div>
-                          <span className="text-[10px] text-slate-500 block">Pico 7 dias</span>
-                          <span className={`text-base font-black ${peak7d.value > (today?.discharge ?? 0) * 1.5 ? 'text-orange-700' : 'text-slate-700'}`}>
-                            {peak7d.value.toFixed(1)} m³/s
-                          </span>
-                          <span className="text-[10px] text-slate-400 ml-1">
-                            ({new Date(peak7d.date + 'T12:00:00').toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })})
-                          </span>
+                      <div className="bg-white/70 rounded-lg p-2 text-center">
+                        <span className="text-[10px] text-slate-500 block uppercase tracking-wide">Pico 5 dias</span>
+                        <span className={`text-sm font-black ${risk.level === 'high' ? 'text-red-700' : risk.level === 'medium' ? 'text-amber-700' : 'text-emerald-700'}`}>
+                          {risk.dischargePeak5d != null ? `${risk.dischargePeak5d.toFixed(1)} m³/s` : '—'}
+                        </span>
+                        <span className="text-[10px] text-slate-400">GloFAS</span>
+                      </div>
+                    </div>
+
+                    {/* Sparkline vazão 5 dias */}
+                    {future5.length > 0 && (
+                      <div className="space-y-1">
+                        <span className="text-[10px] text-slate-500 uppercase tracking-wide">Vazão prevista (próximos 5 dias)</span>
+                        <div className="flex items-end gap-0.5 h-9">
+                          {future5.map((d, i) => {
+                            const val = d.discharge ?? 0;
+                            const pct = Math.min(100, (val / maxDischarge) * 100);
+                            const isToday = i === 0;
+                            const barColor =
+                              risk.level === 'high' && val >= maxDischarge * 0.9 ? 'bg-red-400' :
+                              risk.level === 'medium' ? 'bg-amber-400' :
+                              isToday ? 'bg-teal-500' : 'bg-teal-300';
+                            return (
+                              <div
+                                key={d.date}
+                                className="flex-1 flex flex-col items-center gap-0.5"
+                                title={`${new Date(d.date + 'T12:00:00').toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}: ${val.toFixed(1)} m³/s`}
+                              >
+                                <div className="w-full flex items-end h-7">
+                                  <div className={`w-full rounded-t-sm ${barColor}`} style={{ height: `${Math.max(8, pct)}%` }} />
+                                </div>
+                                <span className="text-[9px] text-slate-400 leading-none">
+                                  {new Date(d.date + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'narrow' })}
+                                </span>
+                              </div>
+                            );
+                          })}
                         </div>
-                      )}
-                    </div>
+                      </div>
+                    )}
 
-                    {/* Sparkline de barras para os próximos 7 dias */}
-                    <div className="flex items-end gap-0.5 h-8" title="Previsão diária de vazão (próximos 7 dias)">
-                      {future7.map((d, i) => {
-                        const val = d.discharge ?? 0;
-                        const pct = Math.min(100, (val / maxDischarge) * 100);
-                        const isToday = i === 0;
-                        const barColor = val > (today?.discharge ?? 0) * 1.5
-                          ? 'bg-orange-400'
-                          : isToday ? 'bg-sky-500' : 'bg-sky-300';
-                        return (
-                          <div key={d.date} className="flex-1 flex flex-col items-center gap-0.5" title={`${new Date(d.date + 'T12:00:00').toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}: ${val.toFixed(1)} m³/s`}>
-                            <div className="w-full flex items-end h-6">
-                              <div className={`w-full rounded-t-sm ${barColor}`} style={{ height: `${Math.max(8, pct)}%` }} />
-                            </div>
-                            <span className="text-[9px] text-slate-400 leading-none">
-                              {new Date(d.date + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'narrow' })}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    <p className="text-[10px] text-slate-400 pt-0.5 border-t border-slate-100">
-                      GloFAS v4 · Open-Meteo · dados de previsão hidrológica (não substitui alertas oficiais)
+                    <p className="text-[10px] text-slate-400 pt-0.5 border-t border-slate-100/60">
+                      GloFAS v4 (Copernicus) + Open-Meteo · estimativa automática — não substitui alertas da Defesa Civil
                     </p>
                   </div>
                 );

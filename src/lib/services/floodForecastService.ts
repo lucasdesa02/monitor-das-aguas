@@ -33,6 +33,74 @@ export const FLOOD_FORECAST_COORDS: Record<string, { lat: number; lon: number }>
   'cardoso-moreira-rj':     { lat: -21.4883, lon: -41.6167 },
 };
 
+export interface FloodRiskAssessment {
+  level: 'low' | 'medium' | 'high';
+  label: 'Baixa' | 'Média' | 'Alta';
+  color: string;
+  reason: string;
+  score: number;
+  dischargePeak5d: number | null;
+  dischargeToday: number | null;
+  rain48h: number | null;
+}
+
+export function computeFloodRisk(
+  forecast: FloodForecastResult | null,
+  rain48h: number | null,
+  currentLevelM: number | null,
+  thresholds: { attention: number; alert: number; flood: number } | null
+): FloodRiskAssessment {
+  let score = 0;
+  const reasons: string[] = [];
+
+  const dischargeToday = forecast?.today?.discharge ?? null;
+  const future5 = forecast?.days.filter(d => !d.isPast).slice(0, 5) ?? [];
+  const dischargePeak5d = future5.reduce<number | null>((best, d) => {
+    if (d.discharge == null) return best;
+    return best == null || d.discharge > best ? d.discharge : best;
+  }, null);
+
+  // 1. Tendência de vazão (GloFAS)
+  if (dischargeToday != null && dischargePeak5d != null && dischargeToday > 0) {
+    const ratio = dischargePeak5d / dischargeToday;
+    if (ratio >= 2.0) { score += 3; reasons.push('rio com forte subida prevista'); }
+    else if (ratio >= 1.5) { score += 2; reasons.push('rio em subida moderada'); }
+    else if (ratio >= 1.2) { score += 1; reasons.push('rio em subida leve'); }
+    else if (ratio <= 0.8) { reasons.push('rio em queda'); }
+    else { reasons.push('rio estável'); }
+  }
+
+  // 2. Precipitação prevista 48h (Open-Meteo)
+  if (rain48h != null) {
+    if (rain48h >= 50) { score += 3; reasons.push(`chuvas intensas (${rain48h.toFixed(0)}mm/48h)`); }
+    else if (rain48h >= 25) { score += 2; reasons.push(`chuvas moderadas (${rain48h.toFixed(0)}mm/48h)`); }
+    else if (rain48h >= 10) { score += 1; reasons.push(`chuvas leves (${rain48h.toFixed(0)}mm/48h)`); }
+    else { reasons.push('tempo seco previsto'); }
+  }
+
+  // 3. Nível atual vs cotas (observado)
+  if (currentLevelM != null && thresholds != null) {
+    if (currentLevelM >= thresholds.flood) { score += 3; reasons.push('acima da cota de inundação'); }
+    else if (currentLevelM >= thresholds.alert) { score += 2; reasons.push('acima da cota de alerta'); }
+    else if (currentLevelM >= thresholds.attention) { score += 1; reasons.push('acima da cota de atenção'); }
+  }
+
+  let level: 'low' | 'medium' | 'high';
+  let label: 'Baixa' | 'Média' | 'Alta';
+  let color: string;
+
+  if (score >= 5) { level = 'high'; label = 'Alta'; color = 'bg-red-100 text-red-800 border-red-300'; }
+  else if (score >= 3) { level = 'medium'; label = 'Média'; color = 'bg-amber-100 text-amber-800 border-amber-300'; }
+  else { level = 'low'; label = 'Baixa'; color = 'bg-emerald-100 text-emerald-800 border-emerald-300'; }
+
+  const reason = reasons.length
+    ? reasons[0].charAt(0).toUpperCase() + reasons[0].slice(1) +
+      (reasons.length > 1 ? ' + ' + reasons.slice(1).join(', ') : '')
+    : 'Dados insuficientes para avaliação';
+
+  return { level, label, color, reason, score, dischargePeak5d, dischargeToday, rain48h };
+}
+
 export async function fetchFloodForecast(stationSlug: string): Promise<FloodForecastResult | null> {
   const coords = FLOOD_FORECAST_COORDS[stationSlug];
   if (!coords) return null;
