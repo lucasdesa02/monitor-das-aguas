@@ -73,7 +73,7 @@ const MUNICIPALITIES_CONFIG: MunicipalityCardInfo[] = [
   { slug: 'itaperuna-rj', name: 'Itaperuna', state: 'RJ', river: 'Rio Muriaé', url: 'https://alertadecheias.inea.rj.gov.br/', sourceDefault: 'INEA', anaCode: '58940000' },
   { slug: 'patrocinio-do-muriae-mg', name: 'Patrocínio do Muriaé', state: 'MG', river: 'Rio Muriaé', url: 'https://snirh.gov.br', sourceDefault: 'ANA', anaCode: '58920000' },
   { slug: 'cardoso-moreira-rj', name: 'Cardoso Moreira', state: 'RJ', river: 'Rio Muriaé', url: 'https://snirh.gov.br', sourceDefault: 'ANA', anaCode: '58960000' },
-  { slug: 'orizania-mg', name: 'Orizânia', state: 'MG', river: 'Afluente local', url: 'https://www.youtube.com/watch?v=69yVnUoXeLE', sourceDefault: 'Câmera', isCamera: true },
+  { slug: 'orizania-mg', name: 'Orizânia', state: 'MG', river: 'Rio Carangola', url: 'https://www.youtube.com/watch?v=69yVnUoXeLE', sourceDefault: 'Defesa Civil de Orizânia', isCamera: true },
 ];
 
 const STATION_TO_METEO_KEY: Record<string, string> = {
@@ -383,7 +383,7 @@ export function CurrentMonitoring() {
                     <span>{mun.river}</span>
                     <span className="text-slate-400">•</span>
                     <span className="text-slate-500 font-medium">
-                      {isCamera ? '🎥 Câmera ao vivo' : (sourceInfo?.source || mun.sourceDefault)}
+                      {isCamera ? mun.sourceDefault : (sourceInfo?.source || mun.sourceDefault)}
                     </span>
                   </p>
                 </div>
