@@ -8,8 +8,8 @@ const GITHUB_HISTORY_URL =
 export async function GET() {
   try {
     const [latestResult, historyResult] = await Promise.allSettled([
-      fetch(GITHUB_LATEST_URL, { next: { revalidate: 900 }, signal: AbortSignal.timeout(8_000) }),
-      fetch(GITHUB_HISTORY_URL, { next: { revalidate: 900 }, signal: AbortSignal.timeout(8_000) }),
+      fetch(GITHUB_LATEST_URL, { next: { revalidate: 300 }, signal: AbortSignal.timeout(8_000) }),
+      fetch(GITHUB_HISTORY_URL, { next: { revalidate: 300 }, signal: AbortSignal.timeout(8_000) }),
     ])
 
     if (latestResult.status === 'rejected' || !latestResult.value.ok) {
@@ -27,7 +27,7 @@ export async function GET() {
     }
 
     return NextResponse.json({ ...data, history }, {
-      headers: { 'Cache-Control': 's-maxage=900, stale-while-revalidate=300' },
+      headers: { 'Cache-Control': 's-maxage=300, stale-while-revalidate=120' },
     })
   } catch {
     return NextResponse.json(
