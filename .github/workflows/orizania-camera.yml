@@ -73,11 +73,18 @@ jobs:
             git rm -rf . 2>/dev/null || true
           fi
 
+          # Histórico: acumula e mantém últimas 96 leituras (≈48h a cada 30 min)
+          EXISTING="[]"
+          [ -f orizania-history.json ] && EXISTING=$(cat orizania-history.json)
+          NEW_ENTRY="{\"level_m\": $LEVEL, \"timestamp\": \"$TIMESTAMP\", \"confidence\": \"$CONFIDENCE\"}"
+          echo "$EXISTING" | jq ". + [$NEW_ENTRY] | .[-96:]" > orizania-history.json
+
           # Publicar JSON e (se existir) frame capturado
           cp /tmp/orizania-latest.json orizania-latest.json
           [ -f /tmp/orizania-frame.jpg ] && cp /tmp/orizania-frame.jpg frame-latest.jpg
 
-          git add orizania-latest.json frame-latest.jpg 2>/dev/null || git add orizania-latest.json
+          git add orizania-latest.json orizania-history.json
+          git add frame-latest.jpg 2>/dev/null || true
 
           if git diff --staged --quiet; then
             echo "Sem alteração nos dados"

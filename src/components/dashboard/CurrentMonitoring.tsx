@@ -62,6 +62,7 @@ interface CameraReading {
   timestamp: string | null;
   confidence?: string;
   error?: string;
+  history?: Array<{ level_m: number; timestamp: string; confidence: string }>;
 }
 
 const MUNICIPALITIES_CONFIG: MunicipalityCardInfo[] = [
@@ -95,6 +96,7 @@ export function CurrentMonitoring() {
   const [until, setUntil] = useState<string>('');
   const [weatherForecasts, setWeatherForecasts] = useState<Record<string, Awaited<ReturnType<typeof getOpenMeteoForecast>>>>({});
   const [cameraReadings, setCameraReadings] = useState<Record<string, CameraReading>>({});
+  const [cameraHistory, setCameraHistory] = useState<Record<string, CurrentReading[]>>({});
   const now = useNow();
   const mountedRef = useRef<boolean>(true);
 
@@ -143,8 +145,13 @@ export function CurrentMonitoring() {
         combined[slug] = readings;
       }
     });
+    Object.entries(cameraHistory).forEach(([slug, readings]) => {
+      if (!combined[slug]?.length) {
+        combined[slug] = readings;
+      }
+    });
     return combined;
-  }, [priorityReadings, localReadings]);
+  }, [priorityReadings, localReadings, cameraHistory]);
 
   const sources = useMemo(() => {
     const merged = { ...prioritySources };
@@ -196,7 +203,7 @@ export function CurrentMonitoring() {
     };
   }, []);
 
-  // Buscar nível da câmera de Orizânia
+  // Buscar nível da câmera de Orizânia (latest + histórico)
   useEffect(() => {
     const fetchCamera = async () => {
       try {
@@ -204,6 +211,20 @@ export function CurrentMonitoring() {
         if (!res.ok) return;
         const data: CameraReading = await res.json();
         setCameraReadings(prev => ({ ...prev, 'orizania-mg': data }));
+        if (data.history && data.history.length > 0) {
+          const readings: CurrentReading[] = data.history
+            .filter(e => e.level_m != null && e.timestamp)
+            .map(e => ({
+              time: new Date(e.timestamp).getTime(),
+              value: Math.round(e.level_m * 100),
+              quality: 'good' as const,
+              source: 'camera-youtube',
+              datum: null,
+              published: true,
+            }))
+            .sort((a, b) => a.time - b.time);
+          setCameraHistory(prev => ({ ...prev, 'orizania-mg': readings }));
+        }
       } catch {
         // silencioso
       }
@@ -585,8 +606,8 @@ export function CurrentMonitoring() {
                 </div>
               )}
 
-              {/* Dinâmica do Nível (apenas para estações com telemetria) */}
-              {!isCamera && projection && (() => {
+              {/* Dinâmica do Nível */}
+              {projection && (() => {
                 const { trend, isAboveFlood, willFlood, hoursToFlood, estimatedFloodAt,
                         hoursToNormal, estimatedNormalAt, ratePerHour, stateStartedAt,
                         method, confidence, basedOnReadings, windowHours, upstreamWarning } = projection;
