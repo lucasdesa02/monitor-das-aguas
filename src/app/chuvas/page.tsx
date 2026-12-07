@@ -126,27 +126,52 @@ export default function ChuvasPage() {
     return () => { alive = false; };
   }, [meteoSlug]);
 
-  // Métricas rápidas
-  const acc24h = useMemo(() =>
-    readings.filter(r => r.time >= now - 86_400_000 && r.quality === 'good')
-            .reduce((s, r) => s + r.value, 0)
-  , [readings, now]);
+  // Horas passadas do Open-Meteo (ERA5 blend — mais completo que SNIRH ponto único)
+  const pastHourly = useMemo(() =>
+    fc?.hourly.filter(h => h.timestamp <= now) ?? []
+  , [fc, now]);
 
-  const acc1h = useMemo(() =>
-    readings.filter(r => r.time >= now - 3_600_000 && r.quality === 'good')
-            .reduce((s, r) => s + r.value, 0)
-  , [readings, now]);
+  // Métricas rápidas — usa Open-Meteo passado como principal; SNIRH como fallback
+  const acc24h = useMemo(() => {
+    const omSum = pastHourly
+      .filter(h => h.timestamp >= now - 86_400_000)
+      .reduce((s, h) => s + h.precipitation, 0);
+    if (omSum > 0) return Math.round(omSum * 10) / 10;
+    return readings.filter(r => r.time >= now - 86_400_000 && r.quality === 'good')
+                   .reduce((s, r) => s + r.value, 0);
+  }, [pastHourly, readings, now]);
+
+  const acc1h = useMemo(() => {
+    const omSum = pastHourly
+      .filter(h => h.timestamp >= now - 3_600_000)
+      .reduce((s, h) => s + h.precipitation, 0);
+    if (omSum > 0) return Math.round(omSum * 10) / 10;
+    return readings.filter(r => r.time >= now - 3_600_000 && r.quality === 'good')
+                   .reduce((s, r) => s + r.value, 0);
+  }, [pastHourly, readings, now]);
 
   const lastUpdate = useMemo(() => {
+    const lastOM = pastHourly[pastHourly.length - 1];
+    if (lastOM) return formatHour(lastOM.timestamp);
     const last = readings[readings.length - 1];
     return last ? formatHour(last.time) : null;
-  }, [readings]);
+  }, [pastHourly, readings]);
 
   const label = rainLabel(acc24h);
 
-  // Dados do gráfico: observado (últimas 48h) + previsão (próximas 24h)
+  // Dados do gráfico: observado (últimas 48h via Open-Meteo) + previsão (próximas 24h)
   const chartData = useMemo(() => {
-    const obs = readings
+    const obsOM = pastHourly
+      .filter(h => h.timestamp >= now - 48 * 3_600_000)
+      .map(h => ({
+        time: formatHour(h.timestamp),
+        obs: h.precipitation,
+        forecast: null as number | null,
+        ts: h.timestamp,
+      }));
+
+    // fallback para SNIRH se Open-Meteo ainda não carregou
+    const obs = obsOM.length > 0 ? obsOM : readings
       .filter(r => r.quality === 'good')
       .map(r => ({
         time: formatHour(r.time),
@@ -165,8 +190,8 @@ export default function ChuvasPage() {
         ts: h.timestamp,
       })) || [];
 
-    return [...obs.slice(-48), ...futureFc];
-  }, [readings, fc, now]);
+    return [...obs, ...futureFc];
+  }, [pastHourly, readings, fc, now]);
 
   // Dias da previsão (próximos 7 dias agrupados)
   const dailyForecast = useMemo(() => {
@@ -254,7 +279,7 @@ export default function ChuvasPage() {
         <div className="flex items-center justify-between flex-wrap gap-3">
           <div>
             <h2 className="text-base font-bold text-slate-900">Chuva Observada + Previsão</h2>
-            <p className="text-xs text-slate-400">Barras sólidas = ANA (medido) · barras claras = previsão (Open-Meteo)</p>
+            <p className="text-xs text-slate-400">Barras sólidas = Observado (Open-Meteo ERA5) · barras claras = previsão</p>
           </div>
           <div className="flex items-center gap-2">
             <div className="flex gap-1">

@@ -69,7 +69,7 @@ export async function getOpenMeteoForecast(municipalitySlug: string = 'natividad
     return cached.data;
   }
 
-  const url = `https://api.open-meteo.com/v1/forecast?latitude=${muni.latitude}&longitude=${muni.longitude}&hourly=precipitation,precipitation_probability,temperature_2m&timezone=America%2FSao_Paulo`;
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${muni.latitude}&longitude=${muni.longitude}&hourly=precipitation,precipitation_probability,temperature_2m&past_days=7&timezone=America%2FSao_Paulo`;
 
   try {
     const controller = new AbortController();
