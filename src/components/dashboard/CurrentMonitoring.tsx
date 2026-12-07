@@ -62,6 +62,7 @@ interface CameraReading {
   timestamp: string | null;
   confidence?: string;
   error?: string;
+  last_checked?: string | null;
   history?: Array<{ level_m: number; timestamp: string; confidence: string }>;
 }
 
@@ -319,8 +320,10 @@ export function CurrentMonitoring() {
           const sourceInfo = sources[mun.slug];
           const err = isCamera ? null : errors[mun.slug];
 
-          // Para câmera: timestamp vem do JSON; para telemetria: da fonte
-          const observedAtStr = isCamera ? (cameraData?.timestamp ?? undefined) : sourceInfo?.observedAt;
+          // Para câmera: timestamp da última leitura válida; last_checked como fallback
+          const observedAtStr = isCamera
+            ? (cameraData?.timestamp ?? cameraData?.last_checked ?? undefined)
+            : sourceInfo?.observedAt;
           const dataAge = getDataAgeInfo(observedAtStr);
           const formattedObs = formatObservedTime(observedAtStr);
 
@@ -419,8 +422,8 @@ export function CurrentMonitoring() {
                 <span className="flex items-center gap-1">
                   <Clock className="w-3.5 h-3.5 text-slate-400" />
                   {observedAtStr
-                    ? `${isCamera ? 'Câmera lida' : 'Medido'} às ${formattedObs.time} (${formattedObs.date})`
-                    : (isCamera ? 'Aguardando primeira leitura da câmera' : 'Aguardando telemetria')}
+                    ? `${isCamera ? (cameraData?.timestamp ? 'Câmera lida' : 'Verificada') : 'Medido'} às ${formattedObs.time} (${formattedObs.date})`
+                    : (isCamera ? 'Aguardando câmera' : 'Aguardando telemetria')}
                   {observedAtStr && now > 0 && (() => {
                     const totalSec = Math.floor((now - new Date(observedAtStr).getTime()) / 1000);
                     if (totalSec <= 0) return null;
@@ -439,7 +442,7 @@ export function CurrentMonitoring() {
                   })()}
                 </span>
                 {dataAge?.badge && (
-                  <span className={`px-2 py-0.5 rounded text-[11px] font-semibold border ${dataAge.color}`}>
+                  <span className={`px-2 py-0.5 rounded text-[11px] font-semibold border whitespace-nowrap shrink-0 ${dataAge.color}`}>
                     {dataAge.label}
                   </span>
                 )}

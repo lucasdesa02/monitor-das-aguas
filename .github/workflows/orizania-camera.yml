@@ -52,7 +52,6 @@ jobs:
           RULER_M_MIN:     ${{ vars.RULER_M_MIN }}
 
       - name: Publicar dados na branch camera-data
-        if: steps.analyze.outputs.level != ''
         run: |
           git config user.name  "Orizânia Camera Bot"
           git config user.email "camera-bot@users.noreply.github.com"
@@ -61,9 +60,14 @@ jobs:
           LEVEL="${{ steps.analyze.outputs.level }}"
           CONFIDENCE="${{ steps.analyze.outputs.confidence }}"
 
-          # JSON de resultado
-          echo "{\"level_m\": $LEVEL, \"timestamp\": \"$TIMESTAMP\", \"confidence\": \"$CONFIDENCE\", \"source\": \"camera-youtube\"}" \
-            > /tmp/orizania-latest.json
+          # JSON de resultado — sempre atualiza last_checked; level_m apenas se detectado
+          if [ -n "$LEVEL" ]; then
+            echo "{\"level_m\": $LEVEL, \"timestamp\": \"$TIMESTAMP\", \"confidence\": \"$CONFIDENCE\", \"source\": \"camera-youtube\", \"last_checked\": \"$TIMESTAMP\"}" \
+              > /tmp/orizania-latest.json
+          else
+            echo "{\"level_m\": null, \"timestamp\": null, \"confidence\": null, \"source\": \"camera-youtube\", \"last_checked\": \"$TIMESTAMP\"}" \
+              > /tmp/orizania-latest.json
+          fi
 
           # Buscar ou criar branch camera-data
           if git fetch origin camera-data 2>/dev/null; then
@@ -73,23 +77,30 @@ jobs:
             git rm -rf . 2>/dev/null || true
           fi
 
-          # Histórico: acumula e mantém últimas 96 leituras (≈48h a cada 30 min)
-          EXISTING="[]"
-          [ -f orizania-history.json ] && EXISTING=$(cat orizania-history.json)
-          NEW_ENTRY="{\"level_m\": $LEVEL, \"timestamp\": \"$TIMESTAMP\", \"confidence\": \"$CONFIDENCE\"}"
-          echo "$EXISTING" | jq ". + [$NEW_ENTRY] | .[-96:]" > orizania-history.json
+          # Histórico: acumula apenas leituras com nível detectado (últimas 96 = ≈48h)
+          if [ -n "$LEVEL" ]; then
+            EXISTING="[]"
+            [ -f orizania-history.json ] && EXISTING=$(cat orizania-history.json)
+            NEW_ENTRY="{\"level_m\": $LEVEL, \"timestamp\": \"$TIMESTAMP\", \"confidence\": \"$CONFIDENCE\"}"
+            echo "$EXISTING" | jq ". + [$NEW_ENTRY] | .[-96:]" > orizania-history.json
+            git add orizania-history.json
+          fi
 
           # Publicar JSON e (se existir) frame capturado
           cp /tmp/orizania-latest.json orizania-latest.json
           [ -f /tmp/orizania-frame.jpg ] && cp /tmp/orizania-frame.jpg frame-latest.jpg
 
-          git add orizania-latest.json orizania-history.json
+          git add orizania-latest.json
           git add frame-latest.jpg 2>/dev/null || true
 
           if git diff --staged --quiet; then
             echo "Sem alteração nos dados"
           else
-            git commit -m "dados: Orizânia ${LEVEL}m @ ${TIMESTAMP}"
+            if [ -n "$LEVEL" ]; then
+              git commit -m "dados: Orizânia ${LEVEL}m @ ${TIMESTAMP}"
+            else
+              git commit -m "check: Orizânia sem detecção @ ${TIMESTAMP}"
+            fi
             git push origin camera-data
             echo "Dados publicados na branch camera-data"
           fi
