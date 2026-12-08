@@ -242,7 +242,7 @@ export function CurrentMonitoring() {
         setCameraReadings(prev => ({ ...prev, 'orizania-mg': data }));
         if (data.history && data.history.length > 0) {
           const readings: CurrentReading[] = data.history
-            .filter(e => e.level_m != null && e.timestamp)
+            .filter(e => e.level_m != null && e.level_m > 0 && e.timestamp)
             .map(e => ({
               time: new Date(e.timestamp).getTime(),
               value: Math.round(e.level_m * 100),
@@ -397,8 +397,9 @@ export function CurrentMonitoring() {
 
           // Nível atual em metros e centímetros
           const currentLevelCm = isCamera ? null : (latestReading?.value ?? null);
+          // level_m: 0 indica falha de leitura da câmera — tratar como sem dado
           const currentLevelM = isCamera
-            ? (cameraData?.level_m ?? null)
+            ? ((cameraData?.level_m != null && cameraData.level_m > 0) ? cameraData.level_m : null)
             : (currentLevelCm !== null ? currentLevelCm / 100 : null);
 
           // Avaliação do status em relação às cotas
