@@ -336,11 +336,10 @@ export function CurrentMonitoring() {
           const forecast = weatherForecasts[mun.slug];
 
           // ERA5 passado: soma das horas dos últimos 86 400 s do Open-Meteo
-          const nowMs = Date.now();
           const era5Past24h = forecast
             ? Math.round(
                 forecast.hourly
-                  .filter(h => h.timestamp <= nowMs && h.timestamp >= nowMs - 86_400_000)
+                  .filter(h => h.timestamp <= now && h.timestamp >= now - 86_400_000)
                   .reduce((s, h) => s + h.precipitation, 0) * 10
               ) / 10
             : null;
