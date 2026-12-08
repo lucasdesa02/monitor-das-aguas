@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   Droplets, CloudRain, Cloud, Sun, CloudDrizzle,
-  MapPin, RefreshCw, ShieldAlert, TrendingUp, Clock, Thermometer,
+  MapPin, RefreshCw, ShieldAlert, TrendingUp, Clock,
 } from 'lucide-react';
 import { MUNICIPIOS_METEO, WeatherForecastResult, getOpenMeteoForecast } from '@/lib/services/openMeteoService';
 import { CptecForecast } from '@/lib/services/cptecService';
@@ -366,75 +366,59 @@ export default function ChuvasPage() {
         )}
       </div>
 
-      {/* Previsão 7 dias */}
+      {/* Previsão 7 dias — Open-Meteo + CPTEC/INPE unificados */}
       {dailyForecast.length > 0 && (
-        <div className="space-y-3">
-          <div className="flex items-center gap-2">
-            <TrendingUp className="w-4 h-4 text-teal-600" />
-            <h2 className="text-base font-bold text-slate-900">Previsão — Próximos 7 dias</h2>
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
-            {dailyForecast.map((day, i) => (
-              <div key={i} className="bg-white rounded-xl border border-slate-200 p-3 flex flex-col items-center gap-1.5 text-center shadow-sm">
-                <span className="text-xs font-semibold text-slate-500 capitalize">
-                  {formatDayShort(day.ts)}
-                </span>
-                <ForecastIcon mm={day.precip} prob={day.maxProb} />
-                <span className="text-lg font-black text-slate-800">{day.precip.toFixed(0)}</span>
-                <span className="text-xs text-slate-400">mm</span>
-                <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
-                  day.maxProb > 60 ? 'bg-blue-100 text-blue-700' :
-                  day.maxProb > 30 ? 'bg-sky-50 text-sky-600' :
-                  'bg-slate-100 text-slate-500'
-                }`}>
-                  {day.maxProb}% chance
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Previsão CPTEC/INPE */}
-      {inpeFc && inpeFc.days.length > 0 && (
         <div className="space-y-3">
           <div className="flex items-center justify-between flex-wrap gap-2">
             <div className="flex items-center gap-2">
-              <Thermometer className="w-4 h-4 text-orange-500" />
-              <h2 className="text-base font-bold text-slate-900">Condição do Tempo — CPTEC/INPE</h2>
+              <TrendingUp className="w-4 h-4 text-teal-600" />
+              <h2 className="text-base font-bold text-slate-900">Previsão — Próximos 7 dias</h2>
             </div>
-            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-green-50 text-green-700 border border-green-200">
-              Fonte Oficial Brasileira
-            </span>
+            {inpeFc && (
+              <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-green-50 text-green-700 border border-green-200">
+                CPTEC/INPE + Open-Meteo
+              </span>
+            )}
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
-            {inpeFc.days.map((day, i) => {
-              const dateLabel = new Date(day.date + 'T12:00:00').toLocaleDateString('pt-BR', {
-                timeZone: 'America/Sao_Paulo', weekday: 'short', day: '2-digit', month: '2-digit',
-              });
+            {dailyForecast.map((day, i) => {
+              const dateKey = new Date(day.ts).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+              const inpeDay = inpeFc?.days.find(d => d.date === dateKey);
               return (
-                <div key={i} className={`bg-white rounded-xl border p-3 flex flex-col items-center gap-1 text-center shadow-sm ${
-                  day.conditionRain ? 'border-blue-200' : 'border-slate-200'
-                }`}>
-                  <span className="text-xs font-semibold text-slate-500 capitalize">{dateLabel}</span>
-                  <span className="text-xl mt-0.5">
-                    {day.conditionRain
-                      ? (day.condition === 't' ? '⛈️' : day.condition.startsWith('cv') ? '🌦️' : '🌧️')
-                      : (day.condition === 'cl' || day.condition === 'ps' ? '☀️' : day.condition === 'nv' ? '🌫️' : '⛅')}
+                <div key={i} className="bg-white rounded-xl border border-slate-200 p-3 flex flex-col items-center gap-1.5 text-center shadow-sm">
+                  <span className="text-xs font-semibold text-slate-500 capitalize">
+                    {formatDayShort(day.ts)}
                   </span>
-                  <span className="text-xs text-slate-600 font-medium leading-tight">{day.conditionLabel}</span>
-                  <div className="flex items-center gap-1 mt-auto pt-1">
-                    <span className="text-xs font-bold text-blue-600">{day.minTemp}°</span>
-                    <span className="text-xs text-slate-300">/</span>
-                    <span className="text-xs font-bold text-orange-500">{day.maxTemp}°</span>
-                  </div>
+                  <ForecastIcon mm={day.precip} prob={day.maxProb} />
+                  {inpeDay && (
+                    <span className="text-xs text-slate-500 leading-tight min-h-[2rem] flex items-center justify-center">
+                      {inpeDay.conditionLabel}
+                    </span>
+                  )}
+                  <span className="text-lg font-black text-slate-800">{day.precip.toFixed(0)}</span>
+                  <span className="text-xs text-slate-400">mm</span>
+                  <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
+                    day.maxProb > 60 ? 'bg-blue-100 text-blue-700' :
+                    day.maxProb > 30 ? 'bg-sky-50 text-sky-600' :
+                    'bg-slate-100 text-slate-500'
+                  }`}>
+                    {day.maxProb}% chance
+                  </span>
+                  {inpeDay && (
+                    <div className="flex items-center gap-1 pt-1 border-t border-slate-100 w-full justify-center mt-auto">
+                      <span className="text-xs font-bold text-blue-500">{inpeDay.minTemp}°</span>
+                      <span className="text-xs text-slate-300">/</span>
+                      <span className="text-xs font-bold text-orange-500">{inpeDay.maxTemp}°</span>
+                    </div>
+                  )}
                 </div>
               );
             })}
           </div>
-          <p className="text-xs text-slate-400">
-            Condição qualitativa por município · Atualização diária · Crédito obrigatório: CPTEC/INPE · Uso não-comercial
-          </p>
+          <div className="flex flex-wrap gap-x-4 text-xs text-slate-400">
+            <span>Precipitação e probabilidade: Open-Meteo (CC BY 4.0)</span>
+            {inpeFc && <span>Condição + temperatura: CPTEC/INPE · uso não-comercial</span>}
+          </div>
         </div>
       )}
 
