@@ -155,10 +155,12 @@ export function CurrentMonitoring() {
         combined[slug] = readings;
       }
     });
-    // SACE/SGB: substitui quando está vazio OU quando SACE tem dado mais recente
+    // SACE/SGB: sempre vence para as 5 estações cobertas quando tem dado.
+    // Datum do SACE é o mesmo dos limiares; outras fontes (INEA Itaperuna,
+    // SNIRH) usam datums diferentes e causariam status incorreto.
     Object.entries(saceDataMap).forEach(([slug, saceData]) => {
       if (saceData.levelHistory.length === 0) return;
-      const saceReadings: CurrentReading[] = saceData.levelHistory.map(r => ({
+      combined[slug] = saceData.levelHistory.map(r => ({
         time: r.time,
         value: r.valueCm,
         quality: 'good' as const,
@@ -166,13 +168,6 @@ export function CurrentMonitoring() {
         datum: null,
         published: true,
       }));
-      const latestSace = Math.max(...saceData.levelHistory.map(r => r.time));
-      const latestExisting = combined[slug]?.length
-        ? Math.max(...combined[slug].map(r => r.time))
-        : 0;
-      if (!combined[slug]?.length || latestSace > latestExisting) {
-        combined[slug] = saceReadings;
-      }
     });
     return combined;
   }, [priorityReadings, localReadings, cameraHistory, saceDataMap]);
@@ -184,21 +179,15 @@ export function CurrentMonitoring() {
         merged[slug] = source;
       }
     });
-    // SACE/SGB sobrescreve a fonte quando tem dado mais recente
+    // SACE/SGB sempre vence (mesmo critério de combinedReadings acima)
     Object.entries(saceDataMap).forEach(([slug, saceData]) => {
       if (!saceData.lastUpdated) return;
-      const saceTime = new Date(saceData.lastUpdated).getTime();
-      const existingTime = merged[slug]?.observedAt
-        ? new Date(merged[slug].observedAt!).getTime()
-        : 0;
-      if (!merged[slug] || saceTime > existingTime) {
-        merged[slug] = {
-          source: 'SACE/SGB',
-          observedAt: saceData.lastUpdated,
-          fetchedAt: new Date().toISOString(),
-          anaCode: saceData.station.pm,
-        };
-      }
+      merged[slug] = {
+        source: 'SACE/SGB',
+        observedAt: saceData.lastUpdated,
+        fetchedAt: new Date().toISOString(),
+        anaCode: saceData.station.pm,
+      };
     });
     return merged;
   }, [prioritySources, localSources, localReadings, saceDataMap]);
