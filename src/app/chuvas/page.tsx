@@ -16,12 +16,15 @@ import {
 // ---------------------------------------------------------------------------
 
 const STATION_MAP: Record<string, { name: string; state: string; meteoSlug: string }> = {
-  'natividade-rj':         { name: 'Natividade',          state: 'RJ', meteoSlug: 'natividade' },
-  'porciuncula-rj':        { name: 'Porciúncula',          state: 'RJ', meteoSlug: 'porciuncula' },
-  'carangola-mg':          { name: 'Carangola',            state: 'MG', meteoSlug: 'carangola' },
-  'itaperuna-rj':          { name: 'Itaperuna',            state: 'RJ', meteoSlug: 'natividade' },
-  'patrocinio-do-muriae-mg':{ name: 'Patrocínio do Muriaé', state: 'MG', meteoSlug: 'carangola' },
-  'cardoso-moreira-rj':    { name: 'Cardoso Moreira',      state: 'RJ', meteoSlug: 'porciuncula' },
+  'natividade-rj':           { name: 'Natividade',           state: 'RJ', meteoSlug: 'natividade' },
+  'orizania-mg':             { name: 'Orizânia',             state: 'MG', meteoSlug: 'orizania' },
+  'divino-mg':               { name: 'Divino',               state: 'MG', meteoSlug: 'divino' },
+  'carangola-mg':            { name: 'Carangola',            state: 'MG', meteoSlug: 'carangola' },
+  'tombos-mg-jusante':       { name: 'Tombos',               state: 'MG', meteoSlug: 'tombos' },
+  'porciuncula-rj':          { name: 'Porciúncula',          state: 'RJ', meteoSlug: 'porciuncula' },
+  'itaperuna-rj':            { name: 'Itaperuna',            state: 'RJ', meteoSlug: 'itaperuna' },
+  'patrocinio-do-muriae-mg': { name: 'Patrocínio do Muriaé', state: 'MG', meteoSlug: 'patrocinio-do-muriae' },
+  'cardoso-moreira-rj':      { name: 'Cardoso Moreira',      state: 'RJ', meteoSlug: 'cardoso-moreira' },
 };
 
 function rainColor(mm: number) {
@@ -225,8 +228,24 @@ export default function ChuvasPage() {
         </p>
       </div>
 
-      {/* Selector de cidade */}
-      <div className="flex flex-wrap gap-2">
+      {/* Selector de cidade — dropdown em mobile, chips em desktop */}
+      <div className="sm:hidden relative">
+        <MapPin className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-teal-600" />
+        <select
+          value={slug}
+          onChange={e => setSlug(e.target.value)}
+          className="w-full border border-slate-200 rounded-xl pl-9 pr-10 py-3 text-sm font-semibold text-slate-700 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-teal-400 appearance-none"
+        >
+          {Object.entries(STATION_MAP).map(([s, info]) => (
+            <option key={s} value={s}>{info.name} — {info.state}</option>
+          ))}
+        </select>
+        <svg className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" viewBox="0 0 20 20" fill="currentColor">
+          <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
+        </svg>
+      </div>
+
+      <div className="hidden sm:flex flex-wrap gap-2">
         {Object.entries(STATION_MAP).map(([s, info]) => (
           <button
             key={s}

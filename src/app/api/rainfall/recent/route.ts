@@ -5,26 +5,29 @@ export const maxDuration = 30;
 
 const VALID_STATIONS = [
   'natividade-rj',
-  'porciuncula-rj',
+  'orizania-mg',
   'divino-mg',
   'carangola-mg',
-  'patrocinio-do-muriae-mg',
-  'itaperuna-rj',
-  'cardoso-moreira-rj',
   'tombos-mg-jusante',
+  'porciuncula-rj',
+  'itaperuna-rj',
+  'patrocinio-do-muriae-mg',
+  'cardoso-moreira-rj',
 ] as const;
 
 type StationSlug = typeof VALID_STATIONS[number];
 
+// orizania-mg não tem estação SNIRH — 0 indica sem dados (usa Open-Meteo no frontend)
 const STATION_SLUG_TO_CODE: Record<StationSlug, number> = {
   'natividade-rj': 58934500,
-  'porciuncula-rj': 58934000,
+  'orizania-mg': 0,
   'divino-mg': 58924000,
   'carangola-mg': 58930000,
-  'patrocinio-do-muriae-mg': 58920000,
-  'itaperuna-rj': 58940000,
-  'cardoso-moreira-rj': 58960000,
   'tombos-mg-jusante': 58933000,
+  'porciuncula-rj': 58934000,
+  'itaperuna-rj': 58940000,
+  'patrocinio-do-muriae-mg': 58920000,
+  'cardoso-moreira-rj': 58960000,
 };
 
 function formatDate(d: Date): string {
@@ -43,6 +46,15 @@ export async function GET(request: Request) {
   const stationCode = STATION_SLUG_TO_CODE[stationSlug as StationSlug];
   const endDate = new Date();
   const startDate = new Date(endDate.getTime() - days * 24 * 60 * 60 * 1000);
+
+  // Estações sem código SNIRH (ex: Orizânia) — sem dados históricos, frontend usa Open-Meteo
+  if (stationCode === 0) {
+    return NextResponse.json({
+      stationSlug, stationCode: null, source: 'Open-Meteo (sem estação SNIRH)',
+      period: { start: formatDate(startDate), end: formatDate(endDate) },
+      count: 0, data: [], fetchedAt: new Date().toISOString(),
+    }, { headers: { 'Cache-Control': 'public, max-age=300' } });
+  }
 
   try {
     const snirh = await fetchSnirhStation(stationCode);
