@@ -350,7 +350,7 @@ export function CurrentMonitoring() {
 
           // Para câmera: timestamp da última leitura válida; last_checked como fallback
           const observedAtStr = isCamera
-            ? (cameraData?.timestamp ?? cameraData?.last_checked ?? undefined)
+            ? (cameraData?.timestamp ?? cameraData?.history?.at(-1)?.timestamp ?? undefined)
             : sourceInfo?.observedAt;
           const dataAge = getDataAgeInfo(observedAtStr);
           const formattedObs = formatObservedTime(observedAtStr);
@@ -459,7 +459,7 @@ export function CurrentMonitoring() {
                 <span className="flex items-center gap-1">
                   <Clock className="w-3.5 h-3.5 text-slate-400" />
                   {observedAtStr
-                    ? `${isCamera ? (cameraData?.timestamp ? 'Câmera lida' : 'Verificada') : 'Medido'} às ${formattedObs.time} (${formattedObs.date})`
+                    ? `${isCamera ? 'Câmera lida' : 'Medido'} às ${formattedObs.time} (${formattedObs.date})`
                     : (isCamera ? 'Aguardando câmera' : 'Aguardando telemetria')}
                   {observedAtStr && now > 0 && (() => {
                     const totalSec = Math.floor((now - new Date(observedAtStr).getTime()) / 1000);
