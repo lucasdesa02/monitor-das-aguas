@@ -102,6 +102,17 @@ export function Footer() {
                   <ExternalLink className="w-3 h-3" />
                 </a>
               </li>
+              <li>
+                <a
+                  href="https://global-flood.emergency.copernicus.eu/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center space-x-1 hover:text-teal-400 transition-colors"
+                >
+                  <span>GloFAS v4 (Copernicus) + Open-Meteo</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </li>
             </ul>
           </div>
         </div>

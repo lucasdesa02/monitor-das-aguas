@@ -869,9 +869,6 @@ export function CurrentMonitoring() {
                       </div>
                     )}
 
-                    <p className="text-[10px] text-slate-400 pt-0.5 border-t border-slate-100/60">
-                      GloFAS v4 (Copernicus) + Open-Meteo · estimativa automática — não substitui alertas da Defesa Civil
-                    </p>
                   </div>
                 );
               })()}
