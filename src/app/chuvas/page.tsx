@@ -96,11 +96,24 @@ function StatCard({
 // Componente: tooltip customizado
 // ---------------------------------------------------------------------------
 
-function CustomTooltip({ active, payload, label }: { active?: boolean; payload?: Array<{ value: number; name: string }>; label?: string }) {
+function CustomTooltip({ active, payload, label }: {
+  active?: boolean;
+  payload?: Array<{ value: number; name: string; payload?: { ts: number } }>;
+  label?: string;
+}) {
   if (!active || !payload?.length) return null;
+  const ts = payload[0]?.payload?.ts;
+  const dateStr = ts
+    ? new Date(ts).toLocaleDateString('pt-BR', {
+        timeZone: 'America/Sao_Paulo', weekday: 'short', day: '2-digit', month: '2-digit',
+      })
+    : null;
   return (
     <div className="bg-white border border-slate-200 rounded-lg shadow-lg px-3 py-2 text-xs">
-      <p className="font-semibold text-slate-700 mb-1">{label}</p>
+      <p className="font-semibold text-slate-700 mb-0.5 capitalize">
+        {dateStr ?? label}
+      </p>
+      <p className="text-slate-400 mb-1">{label}</p>
       {payload.map((p, i) => (
         <p key={i} className="text-slate-600">
           {p.name}: <strong>{Number(p.value).toFixed(1)} mm</strong>
@@ -118,8 +131,10 @@ export default function ChuvasPage() {
   const [slug, setSlug] = useState('natividade-rj');
   const [period, setPeriod] = useState('48');
   const [fc, setFc] = useState<WeatherForecastResult | null>(null);
+  const [fcFor, setFcFor] = useState('');
   const [fcLoading, setFcLoading] = useState(true);
   const [inpeFc, setInpeFc] = useState<CptecForecast | null>(null);
+  const [inpeFcFor, setInpeFcFor] = useState('');
   const now = useNow();
 
   const { readings, loading } = useRainfall(slug, Number(period) / 24);
@@ -129,25 +144,29 @@ export default function ChuvasPage() {
 
   useEffect(() => {
     let alive = true;
-    setFc(null);
     setFcLoading(true);
-    setInpeFc(null);
     function doFetch() {
       setFcLoading(true);
-      getOpenMeteoForecast(meteoSlug).then(d => { if (alive) { setFc(d); setFcLoading(false); } });
+      getOpenMeteoForecast(meteoSlug).then(d => {
+        if (alive) { setFc(d); setFcFor(meteoSlug); setFcLoading(false); }
+      });
       fetch(`/api/inpe-forecast?slug=${meteoSlug}`)
         .then(r => r.ok ? r.json() : null)
-        .then(d => { if (alive && d && !d.error) setInpeFc(d); });
+        .then(d => { if (alive && d && !d.error) { setInpeFc(d); setInpeFcFor(meteoSlug); } });
     }
     doFetch();
     const timer = setInterval(doFetch, 30 * 60 * 1000);
     return () => { alive = false; clearInterval(timer); };
   }, [meteoSlug]);
 
+  // Dados válidos apenas para a cidade atual — evita flash de cidade anterior
+  const activeFc = fcFor === meteoSlug ? fc : null;
+  const activeInpeFc = inpeFcFor === meteoSlug ? inpeFc : null;
+
   // Horas passadas do Open-Meteo (ERA5 blend — mais completo que SNIRH ponto único)
   const pastHourly = useMemo(() =>
-    fc?.hourly.filter(h => h.timestamp <= now) ?? []
-  , [fc, now]);
+    activeFc?.hourly.filter(h => h.timestamp <= now) ?? []
+  , [activeFc, now]);
 
   // SACE: agregar leituras de 15min em horários (mm/h)
   const saceHourly = useMemo(() => {
@@ -214,19 +233,19 @@ export default function ChuvasPage() {
       .filter(r => r.quality === 'good')
       .map(r => ({ time: formatHour(r.time), obs: r.value, forecast: null as number | null, ts: r.time }));
 
-    const futureFc = fc?.hourly
+    const futureFc = activeFc?.hourly
       .filter(h => h.timestamp > now)
       .slice(0, 24)
       .map(h => ({ time: formatHour(h.timestamp), obs: null as number | null, forecast: h.precipitation, ts: h.timestamp })) ?? [];
 
     return [...obs, ...futureFc];
-  }, [saceHourly, pastHourly, readings, fc, now]);
+  }, [saceHourly, pastHourly, readings, activeFc, now]);
 
   // Dias da previsão (próximos 7 dias agrupados)
   const dailyForecast = useMemo(() => {
-    if (!fc) return [];
+    if (!activeFc) return [];
     const byDay = new Map<string, { precip: number; maxProb: number; ts: number }>();
-    fc.hourly.filter(h => h.timestamp > now).forEach(h => {
+    activeFc.hourly.filter(h => h.timestamp > now).forEach(h => {
       const key = new Date(h.timestamp).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
       const existing = byDay.get(key);
       if (!existing) {
@@ -237,7 +256,7 @@ export default function ChuvasPage() {
       }
     });
     return Array.from(byDay.entries()).slice(0, 7).map(([, v]) => v);
-  }, [fc, now]);
+  }, [activeFc, now]);
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-7">
@@ -307,13 +326,13 @@ export default function ChuvasPage() {
         />
         <StatCard
           label="Previsão próx. 24h"
-          value={fcLoading ? '…' : (fc?.accumulated.next24h ?? 0).toFixed(1)}
+          value={fcLoading ? '…' : (activeFc?.accumulated.next24h ?? 0).toFixed(1)}
           unit="mm"
           sub="Open-Meteo"
         />
         <StatCard
           label="Previsão próx. 48h"
-          value={fcLoading ? '…' : (fc?.accumulated.next48h ?? 0).toFixed(1)}
+          value={fcLoading ? '…' : (activeFc?.accumulated.next48h ?? 0).toFixed(1)}
           unit="mm"
           sub="Open-Meteo"
         />
@@ -388,7 +407,7 @@ export default function ChuvasPage() {
           <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
             {dailyForecast.map((day, i) => {
               const dateKey = new Date(day.ts).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
-              const inpeDay = inpeFc?.days.find(d => d.date === dateKey);
+              const inpeDay = activeInpeFc?.days.find(d => d.date === dateKey);
               return (
                 <div key={i} className="bg-white rounded-xl border border-slate-200 p-3 flex flex-col items-center gap-1.5 text-center shadow-sm">
                   <span className="text-xs font-semibold text-slate-500 capitalize">
