@@ -113,6 +113,17 @@ export function Footer() {
                   <ExternalLink className="w-3 h-3" />
                 </a>
               </li>
+              <li>
+                <a
+                  href="https://previsaonumerica.cptec.inpe.br/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center space-x-1 hover:text-teal-400 transition-colors"
+                >
+                  <span>CPTEC/INPE — Previsão Numérica</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </li>
             </ul>
           </div>
         </div>

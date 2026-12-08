@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   Droplets, CloudRain, Cloud, Sun, CloudDrizzle,
-  MapPin, TrendingUp, Clock,
+  MapPin, TrendingUp,
 } from 'lucide-react';
 import { MUNICIPIOS_METEO, WeatherForecastResult, getOpenMeteoForecast } from '@/lib/services/openMeteoService';
 import { CptecForecast } from '@/lib/services/cptecService';
@@ -129,13 +129,19 @@ export default function ChuvasPage() {
 
   useEffect(() => {
     let alive = true;
+    setFc(null);
     setFcLoading(true);
     setInpeFc(null);
-    getOpenMeteoForecast(meteoSlug).then(d => { if (alive) { setFc(d); setFcLoading(false); } });
-    fetch(`/api/inpe-forecast?slug=${meteoSlug}`)
-      .then(r => r.ok ? r.json() : null)
-      .then(d => { if (alive && d && !d.error) setInpeFc(d); });
-    return () => { alive = false; };
+    function doFetch() {
+      setFcLoading(true);
+      getOpenMeteoForecast(meteoSlug).then(d => { if (alive) { setFc(d); setFcLoading(false); } });
+      fetch(`/api/inpe-forecast?slug=${meteoSlug}`)
+        .then(r => r.ok ? r.json() : null)
+        .then(d => { if (alive && d && !d.error) setInpeFc(d); });
+    }
+    doFetch();
+    const timer = setInterval(doFetch, 30 * 60 * 1000);
+    return () => { alive = false; clearInterval(timer); };
   }, [meteoSlug]);
 
   // Horas passadas do Open-Meteo (ERA5 blend — mais completo que SNIRH ponto único)
@@ -198,9 +204,9 @@ export default function ChuvasPage() {
   const chartData = useMemo(() => {
     // Observado: SACE quando disponível, senão Open-Meteo ERA5
     const obsItems = saceHourly.length > 0
-      ? saceHourly.filter(h => h.timestamp >= now - 48 * 3_600_000)
+      ? saceHourly.filter(h => h.timestamp >= now - Number(period) * 3_600_000)
                   .map(h => ({ time: formatHour(h.timestamp), obs: h.precipitation, forecast: null as number | null, ts: h.timestamp }))
-      : pastHourly.filter(h => h.timestamp >= now - 48 * 3_600_000)
+      : pastHourly.filter(h => h.timestamp >= now - Number(period) * 3_600_000)
                   .map(h => ({ time: formatHour(h.timestamp), obs: h.precipitation, forecast: null as number | null, ts: h.timestamp }));
 
     // Fallback: SNIRH se ambos vazios
@@ -244,7 +250,7 @@ export default function ChuvasPage() {
         </div>
         <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">Chuvas na Bacia</h1>
         <p className="text-slate-500 text-sm max-w-2xl">
-          Volume observado (ANA) e previsão para os próximos dias (Open-Meteo).
+          Volume de chuva observado e previsão para os próximos dias.
         </p>
       </div>
 
@@ -378,11 +384,6 @@ export default function ChuvasPage() {
               <TrendingUp className="w-4 h-4 text-teal-600" />
               <h2 className="text-base font-bold text-slate-900">Previsão — Próximos 7 dias</h2>
             </div>
-            {inpeFc && (
-              <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-green-50 text-green-700 border border-green-200">
-                CPTEC/INPE + Open-Meteo
-              </span>
-            )}
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
             {dailyForecast.map((day, i) => {
@@ -419,18 +420,10 @@ export default function ChuvasPage() {
               );
             })}
           </div>
-          <div className="flex flex-wrap gap-x-4 text-xs text-slate-400">
-            <span>Precipitação e probabilidade: Open-Meteo (CC BY 4.0)</span>
-            {inpeFc && <span>Condição + temperatura: CPTEC/INPE · uso não-comercial</span>}
-          </div>
         </div>
       )}
 
-      {/* Rodapé informativo */}
-      <div className="flex flex-wrap gap-x-4 gap-y-1 pt-2 border-t border-slate-100 text-xs text-slate-400">
-        <span className="flex items-center gap-1"><Clock className="w-3 h-3" /> Observado: {isSace ? 'SACE/SGB (15 min)' : 'ANA HidroWebService'} · previsão: Open-Meteo (CC BY 4.0)</span>
-        {inpeFc && <span>Condição + temperatura: CPTEC/INPE · uso não-comercial</span>}
-      </div>
+
 
     </div>
   );
