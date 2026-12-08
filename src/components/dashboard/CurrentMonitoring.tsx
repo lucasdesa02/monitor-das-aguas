@@ -40,7 +40,6 @@ import {
   CheckCircle,
   Clock,
   AlertCircle,
-  RefreshCw,
   BarChart2,
   TrendingUp,
   TrendingDown,
@@ -263,12 +262,6 @@ export function CurrentMonitoring() {
     return () => clearInterval(interval);
   }, []);
 
-  const refetchAll = () => {
-    refetchPriority();
-    refetchLocal();
-    refetchRainfall();
-    refetchFlowRate();
-  };
 
   const getDataAgeInfo = (observedAt?: string) => {
     if (!observedAt || !now) return null;
@@ -327,14 +320,6 @@ export function CurrentMonitoring() {
             Níveis atuais dos rios, cotas oficiais de referência (Atenção, Alerta e Inundação), precipitação acumulada e série histórica.
           </p>
         </div>
-        <button
-          onClick={refetchAll}
-          disabled={loading}
-          className="self-start sm:self-auto min-h-11 px-4 py-2 border rounded-lg bg-teal-600 text-white font-medium hover:bg-teal-700 disabled:opacity-50 flex items-center gap-2 shadow-xs transition-colors cursor-pointer"
-        >
-          <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-          {loading ? 'Atualizando...' : 'Atualizar Dados'}
-        </button>
       </div>
 
       {/* Grid de Cards Unificados por Município */}
