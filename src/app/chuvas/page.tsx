@@ -132,7 +132,6 @@ export default function ChuvasPage() {
   const [period, setPeriod] = useState('48');
   const [fc, setFc] = useState<WeatherForecastResult | null>(null);
   const [fcFor, setFcFor] = useState('');
-  const [fcLoading, setFcLoading] = useState(true);
   const [inpeFc, setInpeFc] = useState<CptecForecast | null>(null);
   const [inpeFcFor, setInpeFcFor] = useState('');
   const now = useNow();
@@ -144,11 +143,9 @@ export default function ChuvasPage() {
 
   useEffect(() => {
     let alive = true;
-    setFcLoading(true);
     function doFetch() {
-      setFcLoading(true);
       getOpenMeteoForecast(meteoSlug).then(d => {
-        if (alive) { setFc(d); setFcFor(meteoSlug); setFcLoading(false); }
+        if (alive) { setFc(d); setFcFor(meteoSlug); }
       });
       fetch(`/api/inpe-forecast?slug=${meteoSlug}`)
         .then(r => r.ok ? r.json() : null)
@@ -159,8 +156,10 @@ export default function ChuvasPage() {
     return () => { alive = false; clearInterval(timer); };
   }, [meteoSlug]);
 
-  // Dados válidos apenas para a cidade atual — evita flash de cidade anterior
-  const activeFc = fcFor === meteoSlug ? fc : null;
+  // fcFor !== meteoSlug: dados ainda não chegaram para a cidade atual
+  const isFcTransitioning = fcFor !== meteoSlug;
+  // Dados válidos apenas para a cidade atual — null imediato ao trocar cidade, sem esperar o efeito
+  const activeFc = isFcTransitioning ? null : fc;
   const activeInpeFc = inpeFcFor === meteoSlug ? inpeFc : null;
 
   // Horas passadas do Open-Meteo (ERA5 blend — mais completo que SNIRH ponto único)
@@ -326,13 +325,13 @@ export default function ChuvasPage() {
         />
         <StatCard
           label="Previsão próx. 24h"
-          value={fcLoading ? '…' : (activeFc?.accumulated.next24h ?? 0).toFixed(1)}
+          value={isFcTransitioning ? '…' : (activeFc?.accumulated.next24h ?? 0).toFixed(1)}
           unit="mm"
           sub="Open-Meteo"
         />
         <StatCard
           label="Previsão próx. 48h"
-          value={fcLoading ? '…' : (activeFc?.accumulated.next48h ?? 0).toFixed(1)}
+          value={isFcTransitioning ? '…' : (activeFc?.accumulated.next48h ?? 0).toFixed(1)}
           unit="mm"
           sub="Open-Meteo"
         />
