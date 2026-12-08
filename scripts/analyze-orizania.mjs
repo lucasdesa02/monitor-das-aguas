@@ -187,7 +187,15 @@ async function main() {
 
   process.stderr.write(`Fração=${fraction.toFixed(3)}  Nível=${rounded}m\n`)
 
-  // 6. Validar range plausível
+  // 6. Rejeitar leitura colada no fundo da escala: indica stream offline ou
+  //    thumbnail padrão do canal (imagem escura embaixo → falsa detecção).
+  if (fraction <= 0.02) {
+    process.stderr.write('Fração ≤ 2% — provável thumbnail offline ou stream indisponível. Ignorando.\n')
+    process.stdout.write(JSON.stringify({ level_m: null, error: 'stream_offline_or_uncalibrated', confidence: 'none' }) + '\n')
+    return
+  }
+
+  // 7. Validar range plausível
   if (rounded < -0.5 || rounded > 6.0) {
     process.stderr.write(`Nível fora do intervalo plausível (${rounded}m)\n`)
     process.stdout.write(JSON.stringify({ level_m: null, error: 'out_of_range', raw_m: rounded, confidence: 'none' }) + '\n')
