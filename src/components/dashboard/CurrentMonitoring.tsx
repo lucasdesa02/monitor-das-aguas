@@ -556,7 +556,7 @@ export function CurrentMonitoring() {
                   {distanceToFloodM !== null && (
                     <span className={`text-xs font-semibold whitespace-nowrap ${distanceToFloodM > 0 ? 'text-teal-700' : 'text-red-700'}`}>
                       {distanceToFloodM > 0
-                        ? `Faltam ${distanceToFloodM.toFixed(2)}m p/ transbordar`
+                        ? `Faltam ${distanceToFloodM.toFixed(2)}m para transbordar`
                         : `+${Math.abs(distanceToFloodM).toFixed(2)}m acima da cota`}
                     </span>
                   )}
