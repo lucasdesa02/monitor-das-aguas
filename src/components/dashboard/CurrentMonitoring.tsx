@@ -155,17 +155,23 @@ export function CurrentMonitoring() {
         combined[slug] = readings;
       }
     });
-    // SACE/SGB como último fallback
+    // SACE/SGB: substitui quando está vazio OU quando SACE tem dado mais recente
     Object.entries(saceDataMap).forEach(([slug, saceData]) => {
-      if (!combined[slug]?.length && saceData.levelHistory.length > 0) {
-        combined[slug] = saceData.levelHistory.map(r => ({
-          time: r.time,
-          value: r.valueCm,
-          quality: 'good' as const,
-          source: 'SACE/SGB',
-          datum: null,
-          published: true,
-        }));
+      if (saceData.levelHistory.length === 0) return;
+      const saceReadings: CurrentReading[] = saceData.levelHistory.map(r => ({
+        time: r.time,
+        value: r.valueCm,
+        quality: 'good' as const,
+        source: 'SACE/SGB',
+        datum: null,
+        published: true,
+      }));
+      const latestSace = Math.max(...saceData.levelHistory.map(r => r.time));
+      const latestExisting = combined[slug]?.length
+        ? Math.max(...combined[slug].map(r => r.time))
+        : 0;
+      if (!combined[slug]?.length || latestSace > latestExisting) {
+        combined[slug] = saceReadings;
       }
     });
     return combined;
@@ -178,12 +184,17 @@ export function CurrentMonitoring() {
         merged[slug] = source;
       }
     });
-    // Adiciona fonte SACE quando ela é usada
+    // SACE/SGB sobrescreve a fonte quando tem dado mais recente
     Object.entries(saceDataMap).forEach(([slug, saceData]) => {
-      if (!merged[slug] && saceData.lastUpdated) {
+      if (!saceData.lastUpdated) return;
+      const saceTime = new Date(saceData.lastUpdated).getTime();
+      const existingTime = merged[slug]?.observedAt
+        ? new Date(merged[slug].observedAt!).getTime()
+        : 0;
+      if (!merged[slug] || saceTime > existingTime) {
         merged[slug] = {
           source: 'SACE/SGB',
-          observedAt: saceData.lastUpdated ?? undefined,
+          observedAt: saceData.lastUpdated,
           fetchedAt: new Date().toISOString(),
           anaCode: saceData.station.pm,
         };
@@ -280,7 +291,7 @@ export function CurrentMonitoring() {
       return { ageMinutes, badge: 'critical', label: 'Sem leitura recente', color: 'bg-red-100 text-red-800 border-red-300' };
     }
     if (ageMinutes > 180) {
-      return { ageMinutes, badge: 'warning', label: 'Dado atrasado', color: 'bg-yellow-100 text-yellow-800 border-yellow-300' };
+      return { ageMinutes, badge: 'warning', label: 'Dados atrasados', color: 'bg-yellow-100 text-yellow-800 border-yellow-300' };
     }
     return { ageMinutes, badge: null, label: null, color: null };
   };

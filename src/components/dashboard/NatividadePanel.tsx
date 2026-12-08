@@ -81,7 +81,7 @@ export function NatividadePanel() {
       return { 
         ageMinutes, 
         badge: 'warning',
-        label: 'Dado atrasado',
+        label: 'Dados atrasados',
         color: 'bg-yellow-100 text-yellow-800 border-yellow-300'
       };
     }

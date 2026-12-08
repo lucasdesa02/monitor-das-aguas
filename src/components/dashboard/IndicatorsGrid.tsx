@@ -46,7 +46,7 @@ export function IndicatorsGrid() {
       return { ageMinutes, badge: 'critical', label: 'Sem leitura recente: não use como sinal de segurança', color: 'bg-red-100 text-red-800 border-red-300' };
     }
     if (ageMinutes > 30) {
-      return { ageMinutes, badge: 'warning', label: 'Dado atrasado', color: 'bg-yellow-100 text-yellow-800 border-yellow-300' };
+      return { ageMinutes, badge: 'warning', label: 'Dados atrasados', color: 'bg-yellow-100 text-yellow-800 border-yellow-300' };
     }
     return { ageMinutes, badge: null, label: null, color: null };
   };
