@@ -474,7 +474,7 @@ export function CurrentMonitoring() {
                   </span>
                   {rain24h !== null ? (
                     <>
-                      <p className="text-xl sm:text-2xl font-black text-blue-900">{rain24h.toFixed(1)} mm</p>
+                      <p className="text-xl sm:text-2xl font-black text-blue-900 whitespace-nowrap">{rain24h.toFixed(1)} mm</p>
                       <p className="text-[10px] text-slate-500 truncate" title={rainSourceLabel}>{rainSourceLabel}</p>
                     </>
                   ) : (
