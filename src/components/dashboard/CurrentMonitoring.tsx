@@ -491,9 +491,14 @@ export function CurrentMonitoring() {
                         <span className="text-xs font-semibold text-blue-400"> mm</span>
                       </p>
                       <p className="text-[10px] text-slate-500 truncate" title={rainSourceLabel}>{rainSourceLabel}</p>
+                      {forecast && (forecast.accumulated.next24h ?? 0) > 0 && (
+                        <p className="text-[10px] text-sky-500 font-semibold whitespace-nowrap">
+                          ↑{(forecast.accumulated.next24h ?? 0).toFixed(0)} mm prev.
+                        </p>
+                      )}
                     </>
                   ) : (
-                    <span className="text-sm font-medium text-slate-400">0.0 mm</span>
+                    <span className="text-sm font-medium text-slate-400">—</span>
                   )}
                 </div>
 
