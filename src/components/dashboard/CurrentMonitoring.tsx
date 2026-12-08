@@ -1102,10 +1102,6 @@ export function CurrentMonitoring() {
           })}
         </div>
 
-        <p className="text-xs text-slate-500 border-t border-slate-100 pt-3">
-          Dados telemétricos públicos: INEA, ANA HidroWebService e SGB-CPRM. As cotas indicadas são patamares de referência
-          oficiais para a calha do rio e não substituem os comunicados da Defesa Civil.
-        </p>
       </div>
     </section>
   );
