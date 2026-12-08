@@ -2,9 +2,10 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   Droplets, CloudRain, Cloud, Sun, CloudDrizzle,
-  MapPin, RefreshCw, ShieldAlert, TrendingUp, Clock,
+  MapPin, RefreshCw, ShieldAlert, TrendingUp, Clock, Thermometer,
 } from 'lucide-react';
 import { MUNICIPIOS_METEO, WeatherForecastResult, getOpenMeteoForecast } from '@/lib/services/openMeteoService';
+import { CptecForecast } from '@/lib/services/cptecService';
 import { useRainfall } from '@/lib/hooks/useWaterLevel';
 import { useNow } from '@/lib/hooks/useNow';
 import {
@@ -117,6 +118,7 @@ export default function ChuvasPage() {
   const [period, setPeriod] = useState('48');
   const [fc, setFc] = useState<WeatherForecastResult | null>(null);
   const [fcLoading, setFcLoading] = useState(true);
+  const [inpeFc, setInpeFc] = useState<CptecForecast | null>(null);
   const now = useNow();
 
   const { readings, loading, refetch } = useRainfall(slug, Number(period) / 24);
@@ -125,7 +127,11 @@ export default function ChuvasPage() {
   useEffect(() => {
     let alive = true;
     setFcLoading(true);
+    setInpeFc(null);
     getOpenMeteoForecast(meteoSlug).then(d => { if (alive) { setFc(d); setFcLoading(false); } });
+    fetch(`/api/inpe-forecast?slug=${meteoSlug}`)
+      .then(r => r.ok ? r.json() : null)
+      .then(d => { if (alive && d && !d.error) setInpeFc(d); });
     return () => { alive = false; };
   }, [meteoSlug]);
 
@@ -386,6 +392,49 @@ export default function ChuvasPage() {
               </div>
             ))}
           </div>
+        </div>
+      )}
+
+      {/* Previsão CPTEC/INPE */}
+      {inpeFc && inpeFc.days.length > 0 && (
+        <div className="space-y-3">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <div className="flex items-center gap-2">
+              <Thermometer className="w-4 h-4 text-orange-500" />
+              <h2 className="text-base font-bold text-slate-900">Condição do Tempo — CPTEC/INPE</h2>
+            </div>
+            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-green-50 text-green-700 border border-green-200">
+              Fonte Oficial Brasileira
+            </span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+            {inpeFc.days.map((day, i) => {
+              const dateLabel = new Date(day.date + 'T12:00:00').toLocaleDateString('pt-BR', {
+                timeZone: 'America/Sao_Paulo', weekday: 'short', day: '2-digit', month: '2-digit',
+              });
+              return (
+                <div key={i} className={`bg-white rounded-xl border p-3 flex flex-col items-center gap-1 text-center shadow-sm ${
+                  day.conditionRain ? 'border-blue-200' : 'border-slate-200'
+                }`}>
+                  <span className="text-xs font-semibold text-slate-500 capitalize">{dateLabel}</span>
+                  <span className="text-xl mt-0.5">
+                    {day.conditionRain
+                      ? (day.condition === 't' ? '⛈️' : day.condition.startsWith('cv') ? '🌦️' : '🌧️')
+                      : (day.condition === 'cl' || day.condition === 'ps' ? '☀️' : day.condition === 'nv' ? '🌫️' : '⛅')}
+                  </span>
+                  <span className="text-xs text-slate-600 font-medium leading-tight">{day.conditionLabel}</span>
+                  <div className="flex items-center gap-1 mt-auto pt-1">
+                    <span className="text-xs font-bold text-blue-600">{day.minTemp}°</span>
+                    <span className="text-xs text-slate-300">/</span>
+                    <span className="text-xs font-bold text-orange-500">{day.maxTemp}°</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <p className="text-xs text-slate-400">
+            Condição qualitativa por município · Atualização diária · Crédito obrigatório: CPTEC/INPE · Uso não-comercial
+          </p>
         </div>
       )}
 
