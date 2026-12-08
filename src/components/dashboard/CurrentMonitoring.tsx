@@ -330,10 +330,20 @@ export function CurrentMonitoring() {
           // Cotas de referência
           const thresholds = getThresholds(mun.slug);
 
-          // Chuva observada ou previsão
+          // Chuva observada — últimas 24h
           const observedRainfall = localRainfallReadings[mun.slug];
           const latestRainfall = observedRainfall?.[observedRainfall.length - 1];
           const forecast = weatherForecasts[mun.slug];
+
+          // ERA5 passado: soma das horas dos últimos 86 400 s do Open-Meteo
+          const nowMs = Date.now();
+          const era5Past24h = forecast
+            ? Math.round(
+                forecast.hourly
+                  .filter(h => h.timestamp <= nowMs && h.timestamp >= nowMs - 86_400_000)
+                  .reduce((s, h) => s + h.precipitation, 0) * 10
+              ) / 10
+            : null;
 
           let rain24h: number | null = null;
           let rainSourceLabel = '—';
@@ -341,9 +351,9 @@ export function CurrentMonitoring() {
           if (latestRainfall && latestRainfall.value !== null) {
             rain24h = latestRainfall.value;
             rainSourceLabel = 'Observada (SGB)';
-          } else if (forecast) {
-            rain24h = forecast.accumulated.next24h ?? null;
-            rainSourceLabel = 'Previsão (Open-Meteo)';
+          } else if (era5Past24h !== null) {
+            rain24h = era5Past24h;
+            rainSourceLabel = 'Observada (ERA5)';
           }
 
           const rain5d: number | null = forecast?.accumulated.next120h ?? null;
