@@ -549,12 +549,12 @@ export function CurrentMonitoring() {
 
               {/* COTAS OFICIAIS DE REFERÊNCIA - Exibidas em cada card */}
               <div className="bg-slate-50/80 p-3.5 rounded-xl border border-slate-200 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-slate-800 uppercase tracking-wide flex items-center gap-1">
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+                  <span className="text-xs font-bold text-slate-800 uppercase tracking-wide flex items-center gap-1 whitespace-nowrap">
                     <Waves className="w-3.5 h-3.5 text-teal-700" /> Cotas Oficiais de Referência
                   </span>
                   {distanceToFloodM !== null && (
-                    <span className={`text-xs font-semibold ${distanceToFloodM > 0 ? 'text-teal-700' : 'text-red-700'}`}>
+                    <span className={`text-xs font-semibold whitespace-nowrap ${distanceToFloodM > 0 ? 'text-teal-700' : 'text-red-700'}`}>
                       {distanceToFloodM > 0
                         ? `Faltam ${distanceToFloodM.toFixed(2)}m p/ transbordar`
                         : `+${Math.abs(distanceToFloodM).toFixed(2)}m acima da cota`}
