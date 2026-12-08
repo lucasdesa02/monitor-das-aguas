@@ -4,7 +4,7 @@ import {
   Droplets, CloudRain, Cloud, Sun, CloudDrizzle,
   MapPin, TrendingUp,
 } from 'lucide-react';
-import { MUNICIPIOS_METEO, WeatherForecastResult, getOpenMeteoForecast } from '@/lib/services/openMeteoService';
+import { WeatherForecastResult, getOpenMeteoForecast } from '@/lib/services/openMeteoService';
 import { CptecForecast } from '@/lib/services/cptecService';
 import { useRainfall, useSaceSgb } from '@/lib/hooks/useWaterLevel';
 import { getSaceStation } from '@/lib/services/saceSgbService';
@@ -130,10 +130,9 @@ function CustomTooltip({ active, payload, label }: {
 export default function ChuvasPage() {
   const [slug, setSlug] = useState('natividade-rj');
   const [period, setPeriod] = useState('48');
-  const [fc, setFc] = useState<WeatherForecastResult | null>(null);
-  const [fcFor, setFcFor] = useState('');
-  const [inpeFc, setInpeFc] = useState<CptecForecast | null>(null);
-  const [inpeFcFor, setInpeFcFor] = useState('');
+  // Cache por cidade: nunca mostra dados de outra cidade, retorno instantâneo em cidades já visitadas
+  const [fcCache, setFcCache] = useState<Record<string, WeatherForecastResult>>({});
+  const [inpeFcCache, setInpeFcCache] = useState<Record<string, CptecForecast>>({});
   const now = useNow();
 
   const { readings, loading } = useRainfall(slug, Number(period) / 24);
@@ -145,22 +144,20 @@ export default function ChuvasPage() {
     let alive = true;
     function doFetch() {
       getOpenMeteoForecast(meteoSlug).then(d => {
-        if (alive) { setFc(d); setFcFor(meteoSlug); }
+        if (alive) setFcCache(prev => ({ ...prev, [meteoSlug]: d }));
       });
       fetch(`/api/inpe-forecast?slug=${meteoSlug}`)
         .then(r => r.ok ? r.json() : null)
-        .then(d => { if (alive && d && !d.error) { setInpeFc(d); setInpeFcFor(meteoSlug); } });
+        .then(d => { if (alive && d && !d.error) setInpeFcCache(prev => ({ ...prev, [meteoSlug]: d })); });
     }
     doFetch();
     const timer = setInterval(doFetch, 30 * 60 * 1000);
     return () => { alive = false; clearInterval(timer); };
   }, [meteoSlug]);
 
-  // fcFor !== meteoSlug: dados ainda não chegaram para a cidade atual
-  const isFcTransitioning = fcFor !== meteoSlug;
-  // Dados válidos apenas para a cidade atual — null imediato ao trocar cidade, sem esperar o efeito
-  const activeFc = isFcTransitioning ? null : fc;
-  const activeInpeFc = inpeFcFor === meteoSlug ? inpeFc : null;
+  // Dados da cidade ATUAL — null para cidades não carregadas ainda
+  const activeFc = fcCache[meteoSlug] ?? null;
+  const activeInpeFc = inpeFcCache[meteoSlug] ?? null;
 
   // Horas passadas do Open-Meteo (ERA5 blend — mais completo que SNIRH ponto único)
   const pastHourly = useMemo(() =>
@@ -325,13 +322,13 @@ export default function ChuvasPage() {
         />
         <StatCard
           label="Previsão próx. 24h"
-          value={isFcTransitioning ? '…' : (activeFc?.accumulated.next24h ?? 0).toFixed(1)}
+          value={activeFc ? (activeFc.accumulated.next24h ?? 0).toFixed(1) : '…'}
           unit="mm"
           sub="Open-Meteo"
         />
         <StatCard
           label="Previsão próx. 48h"
-          value={isFcTransitioning ? '…' : (activeFc?.accumulated.next48h ?? 0).toFixed(1)}
+          value={activeFc ? (activeFc.accumulated.next48h ?? 0).toFixed(1) : '…'}
           unit="mm"
           sub="Open-Meteo"
         />
