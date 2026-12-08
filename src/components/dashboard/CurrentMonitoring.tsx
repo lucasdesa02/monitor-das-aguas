@@ -664,7 +664,7 @@ export function CurrentMonitoring() {
               {projection && (() => {
                 const { trend, isAboveFlood, willFlood, hoursToFlood, estimatedFloodAt,
                         hoursToNormal, estimatedNormalAt, ratePerHour, stateStartedAt,
-                        confidence, upstreamWarning } = projection;
+                        method, confidence, upstreamWarning } = projection;
 
                 // Duração do estado atual (atualiza com now)
                 const stateDurationMs = stateStartedAt && now ? now - stateStartedAt : null;
