@@ -28,15 +28,6 @@ const STATION_SLUG_TO_CODE: Record<StationSlug, number> = {
   'tombos-mg-jusante': 58933000,
 };
 
-// Estações cobertas pelo SACE/SGB (latência ~40 min) — SNIRH tem 27h de lag, nunca exibido aqui
-const SACE_COVERED = new Set<StationSlug>([
-  'patrocinio-do-muriae-mg',
-  'carangola-mg',
-  'itaperuna-rj',
-  'cardoso-moreira-rj',
-  'porciuncula-rj',
-]);
-
 function formatDate(d: Date): string {
   return d.toISOString().split('T')[0];
 }
@@ -53,22 +44,6 @@ export async function GET(request: Request) {
   const stationCode = STATION_SLUG_TO_CODE[stationSlug as StationSlug];
   const endDate = new Date();
   const startDate = new Date(endDate.getTime() - days * 24 * 60 * 60 * 1000);
-
-  if (SACE_COVERED.has(stationSlug as StationSlug)) {
-    return NextResponse.json({
-      stationSlug,
-      anaCode: stationCode,
-      source: 'SACE/SGB',
-      hydrologicalStatus: 'unknown',
-      period: { start: formatDate(startDate), end: formatDate(endDate) },
-      count: 0,
-      waterLevel: null,
-      rainfall: null,
-      flowRate: null,
-      fetchedAt: new Date().toISOString(),
-      note: 'Coberto pelo SACE/SGB com maior frequência — SNIRH desabilitado para esta estação',
-    }, { status: 503, headers: { 'Cache-Control': 'public, max-age=900' } });
-  }
 
   try {
     // Busca série histórica + leitura atual em paralelo
