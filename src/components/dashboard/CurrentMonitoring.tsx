@@ -348,9 +348,12 @@ export function CurrentMonitoring() {
           const sourceInfo = sources[mun.slug];
           const err = isCamera ? null : errors[mun.slug];
 
-          // Para câmera: timestamp da última leitura válida; last_checked como fallback
+          // Para câmera: timestamp da última leitura válida do histórico em estado
+          const lastValidCameraTs = isCamera && cameraHistory[mun.slug]?.length
+            ? new Date(cameraHistory[mun.slug].at(-1)!.time).toISOString()
+            : null;
           const observedAtStr = isCamera
-            ? (cameraData?.timestamp ?? cameraData?.history?.at(-1)?.timestamp ?? undefined)
+            ? (cameraData?.timestamp ?? lastValidCameraTs ?? undefined)
             : sourceInfo?.observedAt;
           const dataAge = getDataAgeInfo(observedAtStr);
           const formattedObs = formatObservedTime(observedAtStr);
