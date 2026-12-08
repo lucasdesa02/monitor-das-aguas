@@ -458,8 +458,8 @@ export function CurrentMonitoring() {
 
               {/* Informação de data e idade da medição */}
               <div className="flex items-center justify-between text-xs text-slate-500">
-                <span className="flex items-center gap-1">
-                  <Clock className="w-3.5 h-3.5 text-slate-400" />
+                <span className="flex items-center gap-1 min-w-0 truncate">
+                  <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                   {observedAtStr
                     ? `${isCamera ? 'Câmera lida' : 'Medido'} às ${formattedObs.time} (${formattedObs.date})`
                     : (isCamera ? 'Aguardando câmera' : 'Aguardando telemetria')}
@@ -473,7 +473,7 @@ export function CurrentMonitoring() {
                     const h = totalH % 24;
                     const d = Math.floor(totalH / 24);
                     const str = d > 0
-                      ? `${d}d ${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`
+                      ? `${d}d ${String(h).padStart(2,'0')}h`
                       : h > 0
                       ? `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`
                       : `${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
