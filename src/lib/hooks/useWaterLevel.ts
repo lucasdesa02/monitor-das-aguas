@@ -1492,7 +1492,7 @@ export function useRainfall(stationSlug: string, days = 7) {
 export const SACE_SLUGS = SACE_STATIONS.map(s => s.slug);
 
 export function useSaceSgb(slug: string) {
-  const [data, setData] = useState<SaceSgbData | null>(null);
+  const [cache, setCache] = useState<Record<string, SaceSgbData>>({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -1506,7 +1506,7 @@ export function useSaceSgb(slug: string) {
         const res = await fetch(`/api/sace-sgb?slug=${encodeURIComponent(slug)}`);
         if (!cancelled && res.ok) {
           const json: SaceSgbData = await res.json();
-          setData(json);
+          setCache(prev => ({ ...prev, [slug]: json }));
           setError(null);
         } else if (!cancelled) {
           setError('Sem dados SACE');
@@ -1523,6 +1523,8 @@ export function useSaceSgb(slug: string) {
     return () => { cancelled = true; clearInterval(id); };
   }, [slug]);
 
+  // data é null imediatamente quando slug não tem SACE — sem dados obsoletos de outra cidade
+  const data = SACE_SLUGS.includes(slug) ? (cache[slug] ?? null) : null;
   return { data, loading, error };
 }
 
