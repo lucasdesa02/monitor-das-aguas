@@ -664,7 +664,7 @@ export function CurrentMonitoring() {
               {projection && (() => {
                 const { trend, isAboveFlood, willFlood, hoursToFlood, estimatedFloodAt,
                         hoursToNormal, estimatedNormalAt, ratePerHour, stateStartedAt,
-                        confidence, basedOnReadings, upstreamWarning } = projection;
+                        confidence, upstreamWarning } = projection;
 
                 // Duração do estado atual (atualiza com now)
                 const stateDurationMs = stateStartedAt && now ? now - stateStartedAt : null;
@@ -805,11 +805,9 @@ export function CurrentMonitoring() {
                       </p>
                     )}
 
-                    {/* Rodapé com contagem de leituras */}
-                    {basedOnReadings > 0 && (
+                    {upstreamWarning && (
                       <p className="text-[10px] text-slate-400 pt-0.5 border-t border-slate-100">
-                        {basedOnReadings} leitura{basedOnReadings !== 1 ? 's' : ''}
-                        {upstreamWarning && ' · aviso upstream'}
+                        aviso upstream
                       </p>
                     )}
                   </div>
