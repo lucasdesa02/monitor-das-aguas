@@ -22,7 +22,8 @@ import {
   useAllPriorityWaterLevels,
   useAllLocalTelemetryWaterLevels,
   useAllLocalTelemetryRainfall,
-  useAllLocalTelemetryFlowRate
+  useAllLocalTelemetryFlowRate,
+  useAllSaceSgb
 } from '@/lib/hooks/useWaterLevel';
 import { useNow } from '@/lib/hooks/useNow';
 import { getThresholds } from '@/lib/hydrology/riverThresholds';
@@ -135,6 +136,9 @@ export function CurrentMonitoring() {
     refetch: refetchFlowRate
   } = useAllLocalTelemetryFlowRate(7);
 
+  // Dados SACE/SGB — fallback de nível para 5 estações do Rio Muriaé
+  const { dataMap: saceDataMap } = useAllSaceSgb();
+
   // Combinar leituras de nível para gráficos e status
   const combinedReadings = useMemo(() => {
     const combined: Record<string, CurrentReading[]> = {};
@@ -151,8 +155,21 @@ export function CurrentMonitoring() {
         combined[slug] = readings;
       }
     });
+    // SACE/SGB como último fallback
+    Object.entries(saceDataMap).forEach(([slug, saceData]) => {
+      if (!combined[slug]?.length && saceData.levelHistory.length > 0) {
+        combined[slug] = saceData.levelHistory.map(r => ({
+          time: r.time,
+          value: r.valueCm,
+          quality: 'good' as const,
+          source: 'SACE/SGB',
+          datum: null,
+          published: true,
+        }));
+      }
+    });
     return combined;
-  }, [priorityReadings, localReadings, cameraHistory]);
+  }, [priorityReadings, localReadings, cameraHistory, saceDataMap]);
 
   const sources = useMemo(() => {
     const merged = { ...prioritySources };
@@ -161,8 +178,19 @@ export function CurrentMonitoring() {
         merged[slug] = source;
       }
     });
+    // Adiciona fonte SACE quando ela é usada
+    Object.entries(saceDataMap).forEach(([slug, saceData]) => {
+      if (!merged[slug] && saceData.lastUpdated) {
+        merged[slug] = {
+          source: 'SACE/SGB',
+          observedAt: saceData.lastUpdated ?? undefined,
+          fetchedAt: new Date().toISOString(),
+          anaCode: saceData.station.pm,
+        };
+      }
+    });
     return merged;
-  }, [prioritySources, localSources, localReadings]);
+  }, [prioritySources, localSources, localReadings, saceDataMap]);
   const errors = useMemo(() => {
     const merged = { ...priorityErrors };
     Object.entries(localErrors).forEach(([slug, error]) => {

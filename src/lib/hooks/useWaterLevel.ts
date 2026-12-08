@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { CurrentReading } from '@/lib/hydrology/currentMonitoring';
+import type { SaceSgbData } from '@/lib/services/saceSgbService';
+import { SACE_STATIONS } from '@/lib/services/saceSgbService';
 
 // ----------------------------------------------------------------
 // Acumulação de histórico em localStorage
@@ -1484,4 +1486,77 @@ export function useRainfall(stationSlug: string, days = 7) {
   }, [stationSlug, days]);
 
   return { readings, loading, error, sourceInfo, refetch: fetchData };
+}
+// ── SACE/SGB hooks ──────────────────────────────────────────────────────────
+
+export const SACE_SLUGS = SACE_STATIONS.map(s => s.slug);
+
+export function useSaceSgb(slug: string) {
+  const [data, setData] = useState<SaceSgbData | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!SACE_SLUGS.includes(slug)) return;
+    let cancelled = false;
+
+    const doFetch = async () => {
+      setLoading(true);
+      try {
+        const res = await fetch(`/api/sace-sgb?slug=${encodeURIComponent(slug)}`);
+        if (!cancelled && res.ok) {
+          const json: SaceSgbData = await res.json();
+          setData(json);
+          setError(null);
+        } else if (!cancelled) {
+          setError('Sem dados SACE');
+        }
+      } catch (err) {
+        if (!cancelled) setError(err instanceof Error ? err.message : 'Erro SACE');
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    doFetch();
+    const id = setInterval(doFetch, 15 * 60 * 1000);
+    return () => { cancelled = true; clearInterval(id); };
+  }, [slug]);
+
+  return { data, loading, error };
+}
+
+export function useAllSaceSgb() {
+  const [dataMap, setDataMap] = useState<Record<string, SaceSgbData>>({});
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const doFetch = async () => {
+      setLoading(true);
+      try {
+        const results = await Promise.all(
+          SACE_SLUGS.map(slug =>
+            fetch(`/api/sace-sgb?slug=${encodeURIComponent(slug)}`)
+              .then(r => r.ok ? r.json() as Promise<SaceSgbData> : null)
+              .catch(() => null)
+          )
+        );
+        if (!cancelled) {
+          const map: Record<string, SaceSgbData> = {};
+          SACE_SLUGS.forEach((slug, i) => { if (results[i]) map[slug] = results[i]!; });
+          setDataMap(map);
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    doFetch();
+    const id = setInterval(doFetch, 15 * 60 * 1000);
+    return () => { cancelled = true; clearInterval(id); };
+  }, []);
+
+  return { dataMap, loading };
 }
