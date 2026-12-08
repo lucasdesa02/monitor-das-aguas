@@ -348,12 +348,10 @@ export function CurrentMonitoring() {
           const sourceInfo = sources[mun.slug];
           const err = isCamera ? null : errors[mun.slug];
 
-          // Para câmera: timestamp da última leitura válida do histórico em estado
-          const lastValidCameraTs = isCamera && cameraHistory[mun.slug]?.length
-            ? new Date(cameraHistory[mun.slug].at(-1)!.time).toISOString()
-            : null;
+          // Para câmera: só mostra timestamp quando há leitura válida atual (stream online)
+          const cameraHasReading = isCamera && cameraData?.level_m != null && cameraData.level_m > 0;
           const observedAtStr = isCamera
-            ? (cameraData?.timestamp ?? lastValidCameraTs ?? undefined)
+            ? (cameraHasReading ? (cameraData?.timestamp ?? undefined) : undefined)
             : sourceInfo?.observedAt;
           const dataAge = getDataAgeInfo(observedAtStr);
           const formattedObs = formatObservedTime(observedAtStr);
