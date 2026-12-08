@@ -2,11 +2,12 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   Droplets, CloudRain, Cloud, Sun, CloudDrizzle,
-  MapPin, RefreshCw, ShieldAlert, TrendingUp, Clock,
+  MapPin, TrendingUp, Clock,
 } from 'lucide-react';
 import { MUNICIPIOS_METEO, WeatherForecastResult, getOpenMeteoForecast } from '@/lib/services/openMeteoService';
 import { CptecForecast } from '@/lib/services/cptecService';
-import { useRainfall } from '@/lib/hooks/useWaterLevel';
+import { useRainfall, useSaceSgb } from '@/lib/hooks/useWaterLevel';
+import { getSaceStation } from '@/lib/services/saceSgbService';
 import { useNow } from '@/lib/hooks/useNow';
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Cell,
@@ -121,8 +122,10 @@ export default function ChuvasPage() {
   const [inpeFc, setInpeFc] = useState<CptecForecast | null>(null);
   const now = useNow();
 
-  const { readings, loading, refetch } = useRainfall(slug, Number(period) / 24);
+  const { readings, loading } = useRainfall(slug, Number(period) / 24);
   const { meteoSlug } = STATION_MAP[slug];
+  const isSace = !!getSaceStation(slug);
+  const { data: saceData } = useSaceSgb(slug);
 
   useEffect(() => {
     let alive = true;
@@ -140,67 +143,78 @@ export default function ChuvasPage() {
     fc?.hourly.filter(h => h.timestamp <= now) ?? []
   , [fc, now]);
 
-  // Métricas rápidas — usa Open-Meteo passado como principal; SNIRH como fallback
+  // SACE: agregar leituras de 15min em horários (mm/h)
+  const saceHourly = useMemo(() => {
+    if (!saceData?.rainfallHistory.length) return [];
+    const byHour = new Map<number, number>();
+    saceData.rainfallHistory.forEach(r => {
+      const hourTs = Math.floor(r.time / 3_600_000) * 3_600_000;
+      byHour.set(hourTs, (byHour.get(hourTs) ?? 0) + r.valueCm);
+    });
+    return Array.from(byHour.entries())
+      .map(([ts, mm]) => ({ timestamp: ts, precipitation: Math.round(mm * 10) / 10 }))
+      .sort((a, b) => a.timestamp - b.timestamp);
+  }, [saceData]);
+
+  // Métricas rápidas — SACE (medido) > Open-Meteo ERA5 > SNIRH
   const acc24h = useMemo(() => {
+    if (saceData?.rainfall24hMm != null && saceData.rainfall24hMm > 0)
+      return Math.round(saceData.rainfall24hMm * 10) / 10;
     const omSum = pastHourly
       .filter(h => h.timestamp >= now - 86_400_000)
       .reduce((s, h) => s + h.precipitation, 0);
     if (omSum > 0) return Math.round(omSum * 10) / 10;
     return readings.filter(r => r.time >= now - 86_400_000 && r.quality === 'good')
                    .reduce((s, r) => s + r.value, 0);
-  }, [pastHourly, readings, now]);
+  }, [saceData, pastHourly, readings, now]);
 
   const acc1h = useMemo(() => {
+    if (saceHourly.length) {
+      const saceSum = saceHourly
+        .filter(h => h.timestamp >= now - 3_600_000)
+        .reduce((s, h) => s + h.precipitation, 0);
+      if (saceSum > 0) return Math.round(saceSum * 10) / 10;
+    }
     const omSum = pastHourly
       .filter(h => h.timestamp >= now - 3_600_000)
       .reduce((s, h) => s + h.precipitation, 0);
     if (omSum > 0) return Math.round(omSum * 10) / 10;
     return readings.filter(r => r.time >= now - 3_600_000 && r.quality === 'good')
                    .reduce((s, r) => s + r.value, 0);
-  }, [pastHourly, readings, now]);
+  }, [saceHourly, pastHourly, readings, now]);
 
   const lastUpdate = useMemo(() => {
+    if (saceData?.lastUpdated) return formatHour(new Date(saceData.lastUpdated).getTime());
     const lastOM = pastHourly[pastHourly.length - 1];
     if (lastOM) return formatHour(lastOM.timestamp);
     const last = readings[readings.length - 1];
     return last ? formatHour(last.time) : null;
-  }, [pastHourly, readings]);
+  }, [saceData, pastHourly, readings]);
 
   const label = rainLabel(acc24h);
 
-  // Dados do gráfico: observado (últimas 48h via Open-Meteo) + previsão (próximas 24h)
+  // Dados do gráfico: SACE (medido) > Open-Meteo ERA5 > SNIRH; + previsão 24h
+  const obsSourceLabel = isSace && saceHourly.length > 0 ? 'SACE/SGB' : 'Open-Meteo ERA5';
   const chartData = useMemo(() => {
-    const obsOM = pastHourly
-      .filter(h => h.timestamp >= now - 48 * 3_600_000)
-      .map(h => ({
-        time: formatHour(h.timestamp),
-        obs: h.precipitation,
-        forecast: null as number | null,
-        ts: h.timestamp,
-      }));
+    // Observado: SACE quando disponível, senão Open-Meteo ERA5
+    const obsItems = saceHourly.length > 0
+      ? saceHourly.filter(h => h.timestamp >= now - 48 * 3_600_000)
+                  .map(h => ({ time: formatHour(h.timestamp), obs: h.precipitation, forecast: null as number | null, ts: h.timestamp }))
+      : pastHourly.filter(h => h.timestamp >= now - 48 * 3_600_000)
+                  .map(h => ({ time: formatHour(h.timestamp), obs: h.precipitation, forecast: null as number | null, ts: h.timestamp }));
 
-    // fallback para SNIRH se Open-Meteo ainda não carregou
-    const obs = obsOM.length > 0 ? obsOM : readings
+    // Fallback: SNIRH se ambos vazios
+    const obs = obsItems.length > 0 ? obsItems : readings
       .filter(r => r.quality === 'good')
-      .map(r => ({
-        time: formatHour(r.time),
-        obs: r.value,
-        forecast: null as number | null,
-        ts: r.time,
-      }));
+      .map(r => ({ time: formatHour(r.time), obs: r.value, forecast: null as number | null, ts: r.time }));
 
     const futureFc = fc?.hourly
       .filter(h => h.timestamp > now)
       .slice(0, 24)
-      .map(h => ({
-        time: formatHour(h.timestamp),
-        obs: null as number | null,
-        forecast: h.precipitation,
-        ts: h.timestamp,
-      })) || [];
+      .map(h => ({ time: formatHour(h.timestamp), obs: null as number | null, forecast: h.precipitation, ts: h.timestamp })) ?? [];
 
     return [...obs, ...futureFc];
-  }, [pastHourly, readings, fc, now]);
+  }, [saceHourly, pastHourly, readings, fc, now]);
 
   // Dias da previsão (próximos 7 dias agrupados)
   const dailyForecast = useMemo(() => {
@@ -304,36 +318,26 @@ export default function ChuvasPage() {
         <div className="flex items-center justify-between flex-wrap gap-3">
           <div>
             <h2 className="text-base font-bold text-slate-900">Chuva Observada + Previsão</h2>
-            <p className="text-xs text-slate-400">Barras sólidas = Observado (Open-Meteo ERA5) · barras claras = previsão</p>
+            <p className="text-xs text-slate-400">Barras sólidas = Observado ({obsSourceLabel}) · barras claras = previsão (Open-Meteo)</p>
           </div>
-          <div className="flex items-center gap-2">
-            <div className="flex gap-1">
-              {[['24', '24h'], ['48', '48h'], ['168', '7 dias']].map(([v, l]) => (
-                <button
-                  key={v}
-                  onClick={() => setPeriod(v)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
-                    period === v ? 'bg-teal-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                  }`}
-                >
-                  {l}
-                </button>
-              ))}
-            </div>
-            <button
-              onClick={refetch}
-              disabled={loading}
-              className="p-2 rounded-lg border border-slate-200 hover:bg-slate-50 transition-colors"
-              title="Atualizar"
-            >
-              <RefreshCw className={`w-4 h-4 text-teal-600 ${loading ? 'animate-spin' : ''}`} />
-            </button>
+          <div className="flex gap-1">
+            {[['24', '24h'], ['48', '48h'], ['168', '7 dias']].map(([v, l]) => (
+              <button
+                key={v}
+                onClick={() => setPeriod(v)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                  period === v ? 'bg-teal-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                {l}
+              </button>
+            ))}
           </div>
         </div>
 
         {loading && chartData.length === 0 ? (
           <div className="h-64 flex items-center justify-center text-slate-400 text-sm">
-            <RefreshCw className="w-4 h-4 animate-spin mr-2" /> Carregando dados…
+            <Cloud className="w-4 h-4 animate-pulse mr-2" /> Carregando dados…
           </div>
         ) : chartData.length === 0 ? (
           <div className="h-64 flex flex-col items-center justify-center text-slate-400 gap-2">
@@ -423,19 +427,9 @@ export default function ChuvasPage() {
       )}
 
       {/* Rodapé informativo */}
-      <div className="flex flex-col sm:flex-row gap-3 pt-2 border-t border-slate-100 text-xs text-slate-400">
-        <div className="flex items-start gap-1.5">
-          <Clock className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-          <span>Dados observados: ANA HidroWebService (telemetria oficial, atualização horária).</span>
-        </div>
-        <div className="flex items-start gap-1.5">
-          <CloudRain className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-          <span>Previsão: Open-Meteo (CC BY 4.0). Horários de Brasília.</span>
-        </div>
-        <div className="flex items-start gap-1.5 sm:ml-auto">
-          <ShieldAlert className="w-3.5 h-3.5 mt-0.5 shrink-0 text-amber-500" />
-          <span className="text-amber-600">Não substitui alertas oficiais da Defesa Civil.</span>
-        </div>
+      <div className="flex flex-wrap gap-x-4 gap-y-1 pt-2 border-t border-slate-100 text-xs text-slate-400">
+        <span className="flex items-center gap-1"><Clock className="w-3 h-3" /> Observado: {isSace ? 'SACE/SGB (15 min)' : 'ANA HidroWebService'} · previsão: Open-Meteo (CC BY 4.0)</span>
+        {inpeFc && <span>Condição + temperatura: CPTEC/INPE · uso não-comercial</span>}
       </div>
 
     </div>
