@@ -106,9 +106,9 @@ jobs:
             echo "Sem alteração nos dados"
           else
             if [ -n "$LEVEL" ]; then
-              git commit -m "dados: Orizânia ${LEVEL}m @ ${TIMESTAMP}"
+              git commit -m "dados: Orizânia ${LEVEL}m @ ${TIMESTAMP} [skip ci]"
             else
-              git commit -m "check: Orizânia sem detecção @ ${TIMESTAMP}"
+              git commit -m "check: Orizânia sem detecção @ ${TIMESTAMP} [skip ci]"
             fi
             git push origin camera-data
             echo "Dados publicados na branch camera-data"
