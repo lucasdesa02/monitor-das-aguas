@@ -1,8 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { fetchCemadenCity, hasCemadenStation } from '@/lib/services/cemaden';
 
-export const runtime = 'nodejs';
-
 export async function GET(req: NextRequest) {
   const slug = req.nextUrl.searchParams.get('slug');
   if (!slug) {
