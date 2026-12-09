@@ -37,16 +37,37 @@ async function getLiveVideoId() {
         signal: AbortSignal.timeout(12_000),
         redirect: 'follow',
       })
+
+      // Estratégia 1: URL final após redirect aponta para watch?v=ID
+      const finalUrl = res.url
+      process.stderr.write(`URL final: ${finalUrl}\n`)
+      const redirectMatch = finalUrl.match(/youtube\.com\/watch\?v=([a-zA-Z0-9_-]{11})/)
+      if (redirectMatch) {
+        process.stderr.write(`Live detectada via redirect: ID=${redirectMatch[1]}\n`)
+        return redirectMatch[1]
+      }
+
       if (res.ok) {
         const html = await res.text()
-        // Tenta extrair o videoId da URL canônica
-        const m = html.match(/["']https:\/\/www\.youtube\.com\/watch\?v=([a-zA-Z0-9_-]{11})["']/)
-        if (m) {
-          process.stderr.write(`Live detectada: ID=${m[1]}\n`)
-          return m[1]
+
+        // Estratégia 2: ytInitialData / ytInitialPlayerResponse JSON embutido na página
+        const m2 = html.match(/"videoId":"([a-zA-Z0-9_-]{11})"/)
+        if (m2) {
+          process.stderr.write(`Live detectada (ytInitialData): ID=${m2[1]}\n`)
+          return m2[1]
         }
+
+        // Estratégia 3: qualquer ocorrência de watch?v= na página
+        const m3 = html.match(/\/watch\?v=([a-zA-Z0-9_-]{11})/)
+        if (m3) {
+          process.stderr.write(`Live detectada (watch URL): ID=${m3[1]}\n`)
+          return m3[1]
+        }
+
+        process.stderr.write(`Página carregada mas sem videoId — canal provavelmente offline agora\n`)
+      } else {
+        process.stderr.write(`HTTP ${res.status} ao acessar canal — usando fallback\n`)
       }
-      process.stderr.write(`Live não detectada no canal (HTTP ${res.status}) — usando fallback\n`)
     } catch (err) {
       process.stderr.write(`Erro ao detectar live: ${err.message} — usando fallback\n`)
     }
