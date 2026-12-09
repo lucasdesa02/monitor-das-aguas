@@ -360,12 +360,14 @@ export function CurrentMonitoring() {
               ) / 10
             : null;
 
+          // ERA5 representa melhor a chuva sobre toda a bacia hidrográfica;
+          // estação pontual (CEMADEN/SNIRH) fica como fallback.
           let rain24h: number | null = null;
 
-          if (latestRainfall && latestRainfall.value !== null) {
-            rain24h = latestRainfall.value;
-          } else if (era5Past24h !== null) {
+          if (era5Past24h !== null) {
             rain24h = era5Past24h;
+          } else if (latestRainfall && latestRainfall.value !== null) {
+            rain24h = latestRainfall.value;
           }
 
           const rain5d: number | null = forecast?.accumulated.next120h ?? null;
