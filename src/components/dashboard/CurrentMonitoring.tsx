@@ -68,7 +68,7 @@ interface CameraReading {
 
 const MUNICIPALITIES_CONFIG: MunicipalityCardInfo[] = [
   { slug: 'natividade-rj', name: 'Natividade', state: 'RJ', river: 'Rio Carangola', url: 'https://alertadecheias.inea.rj.gov.br/', sourceDefault: 'INEA', anaCode: '58934500' },
-  { slug: 'orizania-mg', name: 'Orizânia', state: 'MG', river: 'Rio Carangola', url: 'https://www.youtube.com/watch?v=69yVnUoXeLE', sourceDefault: 'Defesa Civil de Orizânia', isCamera: true },
+  { slug: 'orizania-mg', name: 'Orizânia', state: 'MG', river: 'Rio Carangola', url: 'https://www.youtube.com/@Iotec.solucoes/live', sourceDefault: 'Defesa Civil de Orizânia', isCamera: true },
   { slug: 'divino-mg', name: 'Divino', state: 'MG', river: 'Rio Carangola', url: 'https://snirh.gov.br', sourceDefault: 'ANA', anaCode: '58924000' },
   { slug: 'carangola-mg', name: 'Carangola', state: 'MG', river: 'Rio Carangola', url: 'https://snirh.gov.br', sourceDefault: 'ANA', anaCode: '58930000' },
   { slug: 'tombos-mg-jusante', name: 'Tombos', state: 'MG', river: 'Rio Carangola', url: 'https://snirh.gov.br', sourceDefault: 'ANA', anaCode: '58933000' },
@@ -625,7 +625,7 @@ export function CurrentMonitoring() {
                 {!isCamera && mun.anaCode && <span className="text-[11px] text-slate-500">Cód. {mun.anaCode}</span>}
                 {isCamera && (
                   <a
-                    href="https://www.youtube.com/watch?v=69yVnUoXeLE"
+                    href={mun.url}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="text-[11px] text-red-600 hover:text-red-700 font-medium flex items-center gap-0.5"
