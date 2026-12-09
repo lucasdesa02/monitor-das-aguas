@@ -71,7 +71,8 @@ async function getLiveVideoId() {
 }
 
 // Calibração — valores padrão derivados da câmera real (1280×720)
-const RULER_SCAN_X    = parseInt(process.env.RULER_SCAN_X    || '448', 10)
+// RULER_SCAN_X=0 → auto-detecção por pixel amarelo (padrão quando não definido)
+const RULER_SCAN_X    = process.env.RULER_SCAN_X ? parseInt(process.env.RULER_SCAN_X, 10) : 0
 const RULER_SCAN_WIDTH = parseInt(process.env.RULER_SCAN_WIDTH || '35', 10)
 const RULER_Y_MAX     = parseInt(process.env.RULER_Y_MAX     || '177', 10)
 const RULER_Y_MIN     = parseInt(process.env.RULER_Y_MIN     || '427', 10)
@@ -138,8 +139,8 @@ function findWaterSurface(data, width, height, channels, scanX, scanWidth, yTop,
 }
 
 /**
- * Auto-detecta a coluna X da régua buscando a faixa mais amarela.
- * Usado apenas como fallback se RULER_SCAN_X não estiver definido.
+ * Auto-detecta a coluna X da régua buscando a faixa mais amarela (R>150, G>120, B<120).
+ * Usado por padrão quando RULER_SCAN_X não está definido como variável de ambiente.
  */
 function detectRulerX(data, width, height, channels) {
   const colScore = new Float32Array(width)
@@ -211,13 +212,21 @@ async function main() {
 
   const { width, height, channels } = info
   process.stderr.write(`Dimensões: ${width}×${height}  channels=${channels}\n`)
-  process.stderr.write(`Calibração: X=${RULER_SCAN_X} ±${RULER_SCAN_WIDTH/2}  Y=[${RULER_Y_MAX}→${RULER_Y_MIN}]  Escala:[${RULER_M_MAX}m→${RULER_M_MIN}m]\n`)
 
-  // 3. Determinar X da régua (env ou auto-detecção como fallback)
-  let scanX = RULER_SCAN_X
-  if (scanX <= 0) {
-    scanX = detectRulerX(data, width, height, channels) ?? Math.floor(width / 2)
+  // 3. Determinar X da régua (env var manual > auto-detecção amarelo > centro)
+  let scanX
+  if (RULER_SCAN_X > 0) {
+    scanX = RULER_SCAN_X
+    process.stderr.write(`RULER_SCAN_X definido manualmente: X=${scanX}\n`)
+  } else {
+    scanX = detectRulerX(data, width, height, channels)
+    if (scanX === null) {
+      scanX = Math.floor(width / 2)
+      process.stderr.write(`Auto-detecção da régua falhou — usando centro X=${scanX}\n`)
+    }
   }
+
+  process.stderr.write(`Calibração: X=${scanX} ±${RULER_SCAN_WIDTH/2}  Y=[${RULER_Y_MAX}→${RULER_Y_MIN}]  Escala:[${RULER_M_MAX}m→${RULER_M_MIN}m]\n`)
 
   // 4. Detectar superfície da água por perfil de brilho
   const waterY = findWaterSurface(data, width, height, channels, scanX, RULER_SCAN_WIDTH, RULER_Y_MAX, RULER_Y_MIN)
