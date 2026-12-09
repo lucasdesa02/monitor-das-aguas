@@ -78,7 +78,7 @@ async function getLiveVideoId() {
 // Calibração — valores padrão derivados da câmera real (1280×720)
 // RULER_SCAN_X=0 → auto-detecção por pixel amarelo (padrão quando não definido)
 const RULER_SCAN_X    = process.env.RULER_SCAN_X ? parseInt(process.env.RULER_SCAN_X, 10) : 0
-const RULER_SCAN_WIDTH = parseInt(process.env.RULER_SCAN_WIDTH || '35', 10)
+const RULER_SCAN_WIDTH = parseInt(process.env.RULER_SCAN_WIDTH || '15', 10)
 const RULER_Y_MAX     = parseInt(process.env.RULER_Y_MAX     || '177', 10)
 const RULER_Y_MIN     = parseInt(process.env.RULER_Y_MIN     || '427', 10)
 const RULER_M_MAX     = parseFloat(process.env.RULER_M_MAX   || '3.0')
@@ -112,29 +112,35 @@ function findWaterSurface(data, width, height, channels, scanX, scanWidth, yTop,
     `max: ${Math.max(...profile.map(p => p.brightness)).toFixed(1)}\n`
   )
 
-  // Estratégia 1: transição nítida de escuro (água) → claro (régua seca)
-  // Varre de baixo para cima, procura onde o brilho sobe significativamente
-  for (let i = profile.length - 1; i > 2; i--) {
-    const darkZone  = (profile[i].brightness + profile[Math.max(0, i-1)].brightness) / 2
-    const brightAbove = profile[Math.max(0, i-3)].brightness
-    if (darkZone < 90 && brightAbove > 130) {
-      process.stderr.write(`Transição água→régua em Y=${profile[i].y} (escuro=${darkZone.toFixed(0)}, claro=${brightAbove.toFixed(0)})\n`)
-      return profile[i].y
-    }
-  }
-
-  // Estratégia 2: encontrar a primeira linha escura vindo de baixo
-  // (funciona quando toda a régua está acima da água)
-  for (let i = profile.length - 1; i >= 0; i--) {
-    if (profile[i].brightness < 80) {
-      process.stderr.write(`Estratégia 2 — linha escura mais alta em Y=${profile[i].y}\n`)
-      return profile[i].y
-    }
-  }
-
-  // Estratégia 3: linha de brilho mínimo (água no ponto mais baixo visível)
   const minBright = Math.min(...profile.map(p => p.brightness))
-  if (minBright < 110) {
+  const maxBright = Math.max(...profile.map(p => p.brightness))
+  const contrast  = maxBright - minBright
+
+  // Estratégia 1: transição nítida de escuro (água) → claro (régua seca)
+  // Adaptativa: detecta contraste relativo à faixa de brilho da imagem
+  const darkThresh  = minBright + contrast * 0.35   // 35% acima do mínimo
+  const brightThresh = minBright + contrast * 0.55   // 55% acima do mínimo
+  for (let i = profile.length - 1; i > 2; i--) {
+    const darkZone    = (profile[i].brightness + profile[Math.max(0, i-1)].brightness) / 2
+    const brightAbove = profile[Math.max(0, i-3)].brightness
+    if (darkZone < darkThresh && brightAbove > brightThresh) {
+      process.stderr.write(`Transição água→régua em Y=${profile[i].y} (escuro=${darkZone.toFixed(0)}, claro=${brightAbove.toFixed(0)}, thresh=${darkThresh.toFixed(0)}/${brightThresh.toFixed(0)})\n`)
+      return profile[i].y
+    }
+  }
+
+  // Estratégia 2: encontrar a primeira queda de brilho vindo de baixo
+  // (funciona quando toda a régua está acima da água)
+  const darkLine = minBright + contrast * 0.25
+  for (let i = profile.length - 1; i >= 0; i--) {
+    if (profile[i].brightness < darkLine) {
+      process.stderr.write(`Estratégia 2 — transição escura em Y=${profile[i].y} (${profile[i].brightness.toFixed(0)} < ${darkLine.toFixed(0)})\n`)
+      return profile[i].y
+    }
+  }
+
+  // Estratégia 3: linha de brilho mínimo
+  if (contrast > 15) {
     const minEntry = profile.reduce((a, b) => a.brightness < b.brightness ? a : b)
     process.stderr.write(`Estratégia 3 — brilho mínimo em Y=${minEntry.y} (${minBright.toFixed(0)})\n`)
     return minEntry.y
