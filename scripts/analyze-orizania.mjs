@@ -16,9 +16,44 @@
 
 import sharp from 'sharp'
 
-const YOUTUBE_ID    = '69yVnUoXeLE'
-const THUMBNAIL_URL = `https://img.youtube.com/vi/${YOUTUBE_ID}/maxresdefault.jpg`
-const FRAME_PATH    = '/tmp/orizania-frame.jpg'
+// Canal do YouTube (env var — configure em Settings > Variables do repo)
+// Ex: https://www.youtube.com/@DefesaCivilOrizania
+const YOUTUBE_CHANNEL_URL = process.env.YOUTUBE_CHANNEL_URL || ''
+const YOUTUBE_FALLBACK_ID = '69yVnUoXeLE'
+const FRAME_PATH = '/tmp/orizania-frame.jpg'
+
+/**
+ * Busca o ID da live atual no canal do YouTube.
+ * Acessa /<canal>/live e extrai o videoId do HTML da página.
+ * Se falhar, retorna o ID fixo como fallback.
+ */
+async function getLiveVideoId() {
+  if (YOUTUBE_CHANNEL_URL) {
+    try {
+      const liveUrl = `${YOUTUBE_CHANNEL_URL.replace(/\/$/, '')}/live`
+      process.stderr.write(`Buscando live em: ${liveUrl}\n`)
+      const res = await fetch(liveUrl, {
+        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' },
+        signal: AbortSignal.timeout(12_000),
+        redirect: 'follow',
+      })
+      if (res.ok) {
+        const html = await res.text()
+        // Tenta extrair o videoId da URL canônica
+        const m = html.match(/["']https:\/\/www\.youtube\.com\/watch\?v=([a-zA-Z0-9_-]{11})["']/)
+        if (m) {
+          process.stderr.write(`Live detectada: ID=${m[1]}\n`)
+          return m[1]
+        }
+      }
+      process.stderr.write(`Live não detectada no canal (HTTP ${res.status}) — usando fallback\n`)
+    } catch (err) {
+      process.stderr.write(`Erro ao detectar live: ${err.message} — usando fallback\n`)
+    }
+  }
+  process.stderr.write(`Usando ID fixo: ${YOUTUBE_FALLBACK_ID}\n`)
+  return YOUTUBE_FALLBACK_ID
+}
 
 // Calibração — valores padrão derivados da câmera real (1280×720)
 const RULER_SCAN_X    = parseInt(process.env.RULER_SCAN_X    || '448', 10)
@@ -118,10 +153,14 @@ function detectRulerX(data, width, height, channels) {
 }
 
 async function main() {
-  // 1. Baixar thumbnail da live
+  // 1. Resolver ID da live atual (auto-detecção via canal ou fallback fixo)
+  const videoId = await getLiveVideoId()
+  const thumbnailUrl = `https://img.youtube.com/vi/${videoId}/maxresdefault.jpg`
+
+  // 2. Baixar thumbnail da live
   let buffer
   try {
-    const res = await fetch(THUMBNAIL_URL, {
+    const res = await fetch(thumbnailUrl, {
       headers: { 'User-Agent': 'Mozilla/5.0 (compatible; HydroMonitor/1.0)' },
       signal: AbortSignal.timeout(15_000),
     })

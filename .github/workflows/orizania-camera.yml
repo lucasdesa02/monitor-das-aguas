@@ -44,6 +44,7 @@ jobs:
             echo "Nível não detectado — câmera pode estar offline ou calibração pendente"
           fi
         env:
+          YOUTUBE_CHANNEL_URL: ${{ vars.YOUTUBE_CHANNEL_URL }}
           RULER_SCAN_X:    ${{ vars.RULER_SCAN_X }}
           RULER_SCAN_WIDTH: ${{ vars.RULER_SCAN_WIDTH }}
           RULER_Y_MAX:     ${{ vars.RULER_Y_MAX }}
