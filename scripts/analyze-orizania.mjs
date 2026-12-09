@@ -130,9 +130,10 @@ function findWaterSurface(data, width, height, channels, scanX, scanWidth, yTop,
   }
 
   // Estratégia 2: encontrar a primeira queda de brilho vindo de baixo
-  // (funciona quando toda a régua está acima da água)
-  const darkLine = minBright + contrast * 0.25
-  for (let i = profile.length - 1; i >= 0; i--) {
+  // Margem de 10px para evitar artefato de borda inferior (Y≈Y_MIN → fraction≈0 → rejeitado)
+  const BOTTOM_MARGIN = 10
+  const darkLine = minBright + contrast * 0.35
+  for (let i = profile.length - 1 - BOTTOM_MARGIN; i >= 0; i--) {
     if (profile[i].brightness < darkLine) {
       process.stderr.write(`Estratégia 2 — transição escura em Y=${profile[i].y} (${profile[i].brightness.toFixed(0)} < ${darkLine.toFixed(0)})\n`)
       return profile[i].y
