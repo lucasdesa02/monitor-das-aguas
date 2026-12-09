@@ -15,6 +15,11 @@
  */
 
 import sharp from 'sharp'
+import { execFile } from 'child_process'
+import { promisify } from 'util'
+import { promises as fs } from 'fs'
+
+const execFileAsync = promisify(execFile)
 
 // Canal dedicado à câmera de Orizânia/MG.
 // Se o stream reiniciar com novo ID, a detecção automática o encontra
@@ -168,6 +173,38 @@ function detectRulerX(data, width, height, channels) {
   return maxX
 }
 
+/**
+ * Captura um frame real da live via yt-dlp + ffmpeg (qualidade FullHD).
+ * Retorna Buffer com os bytes JPEG, ou null se yt-dlp/ffmpeg não disponível.
+ */
+async function captureFrameViaYtDlp(videoId) {
+  try {
+    process.stderr.write(`Capturando frame 1080p via yt-dlp (ID=${videoId})...\n`)
+    const { stdout } = await execFileAsync('yt-dlp', [
+      '-f', 'bestvideo[height=1080][ext=mp4]/bestvideo[height>=720][ext=mp4]/bestvideo',
+      '--no-playlist',
+      '--get-url',
+      `https://www.youtube.com/watch?v=${videoId}`,
+    ], { timeout: 30_000 })
+
+    const streamUrl = stdout.trim().split('\n')[0]
+    if (!streamUrl || !streamUrl.startsWith('http')) throw new Error('URL de stream inválida')
+
+    await execFileAsync('ffmpeg', [
+      '-y', '-i', streamUrl,
+      '-vframes', '1', '-q:v', '1',
+      FRAME_PATH,
+    ], { timeout: 60_000 })
+
+    const buffer = await fs.readFile(FRAME_PATH)
+    process.stderr.write(`Frame capturado: ${buffer.length} bytes\n`)
+    return buffer
+  } catch (err) {
+    process.stderr.write(`yt-dlp/ffmpeg: ${err.message}\n`)
+    return null
+  }
+}
+
 async function main() {
   // 1. Resolver ID da live atual (apenas se keyword de Orizânia for encontrada)
   const videoId = await getLiveVideoId()
@@ -176,22 +213,26 @@ async function main() {
     process.stdout.write(JSON.stringify({ level_m: null, error: 'camera_offline', confidence: 'none' }) + '\n')
     return
   }
-  const thumbnailUrl = `https://img.youtube.com/vi/${videoId}/maxresdefault.jpg`
 
-  // 2. Baixar thumbnail da live
-  let buffer
-  try {
-    const res = await fetch(thumbnailUrl, {
-      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; HydroMonitor/1.0)' },
-      signal: AbortSignal.timeout(15_000),
-    })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    buffer = Buffer.from(await res.arrayBuffer())
-    process.stderr.write(`Thumbnail: ${buffer.length} bytes\n`)
-  } catch (err) {
-    process.stderr.write(`Erro ao baixar thumbnail: ${err.message}\n`)
-    process.stdout.write(JSON.stringify({ level_m: null, error: 'download_failed', confidence: 'none' }) + '\n')
-    return
+  // 2. Capturar frame da live (1080p via yt-dlp ou thumbnail 720p como fallback)
+  let buffer = await captureFrameViaYtDlp(videoId)
+
+  if (!buffer) {
+    process.stderr.write('Fallback: usando thumbnail estático do YouTube\n')
+    const thumbnailUrl = `https://img.youtube.com/vi/${videoId}/maxresdefault.jpg`
+    try {
+      const res = await fetch(thumbnailUrl, {
+        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; HydroMonitor/1.0)' },
+        signal: AbortSignal.timeout(15_000),
+      })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      buffer = Buffer.from(await res.arrayBuffer())
+      process.stderr.write(`Thumbnail fallback: ${buffer.length} bytes\n`)
+    } catch (err) {
+      process.stderr.write(`Erro ao baixar thumbnail: ${err.message}\n`)
+      process.stdout.write(JSON.stringify({ level_m: null, error: 'download_failed', confidence: 'none' }) + '\n')
+      return
+    }
   }
 
   // 2. Decodificar e redimensionar para 1280px de largura
