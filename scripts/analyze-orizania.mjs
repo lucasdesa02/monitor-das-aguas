@@ -16,15 +16,58 @@
 
 import sharp from 'sharp'
 
-// ID do vídeo/live da câmera de Orizânia.
-// Configure YOUTUBE_VIDEO_ID em Settings > Variables do repositório
-// sempre que a live reiniciar com um novo ID.
-const YOUTUBE_VIDEO_ID = process.env.YOUTUBE_VIDEO_ID || '69yVnUoXeLE'
+// Canal dedicado à câmera de Orizânia/MG.
+// Se o stream reiniciar com novo ID, a detecção automática o encontra
+// desde que o título contenha "ORIZÂNIA" ou "CARANGOLA".
+const YOUTUBE_CHANNEL_URL = process.env.YOUTUBE_CHANNEL_URL || 'https://www.youtube.com/@Iotec.solucoes'
+const YOUTUBE_FALLBACK_ID = process.env.YOUTUBE_VIDEO_ID || '69yVnUoXeLE'
+const KEYWORDS = ['ORIZÂNIA', 'ORIZANIA', 'CARANGOLA']
 const FRAME_PATH = '/tmp/orizania-frame.jpg'
 
-function getLiveVideoId() {
-  process.stderr.write(`Usando ID: ${YOUTUBE_VIDEO_ID}\n`)
-  return YOUTUBE_VIDEO_ID
+/**
+ * Busca o videoId da live de Orizânia na página do canal.
+ * Só aceita um ID se o título/contexto contiver keyword da câmera.
+ * Se o canal estiver offline ou sem stream relevante, retorna null.
+ */
+async function getLiveVideoId() {
+  try {
+    const channelUrl = YOUTUBE_CHANNEL_URL.replace(/\/$/, '')
+    process.stderr.write(`Buscando live em: ${channelUrl}\n`)
+    const res = await fetch(channelUrl, {
+      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' },
+      signal: AbortSignal.timeout(12_000),
+      redirect: 'follow',
+    })
+
+    if (!res.ok) {
+      process.stderr.write(`HTTP ${res.status} ao acessar canal\n`)
+      return YOUTUBE_FALLBACK_ID
+    }
+
+    const html = await res.text()
+
+    // Percorre todos os videoIds na página e aceita apenas o que aparece
+    // próximo a uma keyword da câmera de Orizânia (±3000 chars)
+    const videoIdRe = /"videoId":"([a-zA-Z0-9_-]{11})"/g
+    let m
+    while ((m = videoIdRe.exec(html)) !== null) {
+      const id = m[1]
+      const start = Math.max(0, m.index - 3000)
+      const end   = Math.min(html.length, m.index + 3000)
+      const ctx   = html.substring(start, end).toUpperCase()
+      const kw    = KEYWORDS.find(k => ctx.includes(k))
+      if (kw) {
+        process.stderr.write(`Live detectada (keyword "${kw}"): ID=${id}\n`)
+        return id
+      }
+    }
+
+    process.stderr.write('Nenhuma live de Orizânia detectada — câmera offline ou sem transmissão\n')
+    return null  // null = não captura frame, não publica level_m
+  } catch (err) {
+    process.stderr.write(`Erro ao detectar live: ${err.message} — usando fallback\n`)
+    return YOUTUBE_FALLBACK_ID
+  }
 }
 
 // Calibração — valores padrão derivados da câmera real (1280×720)
@@ -125,8 +168,13 @@ function detectRulerX(data, width, height, channels) {
 }
 
 async function main() {
-  // 1. Resolver ID da live atual (auto-detecção via canal ou fallback fixo)
+  // 1. Resolver ID da live atual (apenas se keyword de Orizânia for encontrada)
   const videoId = await getLiveVideoId()
+  if (!videoId) {
+    process.stderr.write('Câmera offline — encerrando sem publicar.\n')
+    process.stdout.write(JSON.stringify({ level_m: null, error: 'camera_offline', confidence: 'none' }) + '\n')
+    return
+  }
   const thumbnailUrl = `https://img.youtube.com/vi/${videoId}/maxresdefault.jpg`
 
   // 2. Baixar thumbnail da live
