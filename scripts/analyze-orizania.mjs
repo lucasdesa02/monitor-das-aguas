@@ -16,64 +16,15 @@
 
 import sharp from 'sharp'
 
-// Canal do YouTube (env var — configure em Settings > Variables do repo)
-// Ex: https://www.youtube.com/@DefesaCivilOrizania
-const YOUTUBE_CHANNEL_URL = process.env.YOUTUBE_CHANNEL_URL || ''
-const YOUTUBE_FALLBACK_ID = '69yVnUoXeLE'
+// ID do vídeo/live da câmera de Orizânia.
+// Configure YOUTUBE_VIDEO_ID em Settings > Variables do repositório
+// sempre que a live reiniciar com um novo ID.
+const YOUTUBE_VIDEO_ID = process.env.YOUTUBE_VIDEO_ID || '69yVnUoXeLE'
 const FRAME_PATH = '/tmp/orizania-frame.jpg'
 
-/**
- * Busca o ID da live atual no canal do YouTube.
- * Acessa /<canal>/live e extrai o videoId do HTML da página.
- * Se falhar, retorna o ID fixo como fallback.
- */
-async function getLiveVideoId() {
-  if (YOUTUBE_CHANNEL_URL) {
-    try {
-      const liveUrl = `${YOUTUBE_CHANNEL_URL.replace(/\/$/, '')}/live`
-      process.stderr.write(`Buscando live em: ${liveUrl}\n`)
-      const res = await fetch(liveUrl, {
-        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' },
-        signal: AbortSignal.timeout(12_000),
-        redirect: 'follow',
-      })
-
-      // Estratégia 1: URL final após redirect aponta para watch?v=ID
-      const finalUrl = res.url
-      process.stderr.write(`URL final: ${finalUrl}\n`)
-      const redirectMatch = finalUrl.match(/youtube\.com\/watch\?v=([a-zA-Z0-9_-]{11})/)
-      if (redirectMatch) {
-        process.stderr.write(`Live detectada via redirect: ID=${redirectMatch[1]}\n`)
-        return redirectMatch[1]
-      }
-
-      if (res.ok) {
-        const html = await res.text()
-
-        // Estratégia 2: ytInitialData / ytInitialPlayerResponse JSON embutido na página
-        const m2 = html.match(/"videoId":"([a-zA-Z0-9_-]{11})"/)
-        if (m2) {
-          process.stderr.write(`Live detectada (ytInitialData): ID=${m2[1]}\n`)
-          return m2[1]
-        }
-
-        // Estratégia 3: qualquer ocorrência de watch?v= na página
-        const m3 = html.match(/\/watch\?v=([a-zA-Z0-9_-]{11})/)
-        if (m3) {
-          process.stderr.write(`Live detectada (watch URL): ID=${m3[1]}\n`)
-          return m3[1]
-        }
-
-        process.stderr.write(`Página carregada mas sem videoId — canal provavelmente offline agora\n`)
-      } else {
-        process.stderr.write(`HTTP ${res.status} ao acessar canal — usando fallback\n`)
-      }
-    } catch (err) {
-      process.stderr.write(`Erro ao detectar live: ${err.message} — usando fallback\n`)
-    }
-  }
-  process.stderr.write(`Usando ID fixo: ${YOUTUBE_FALLBACK_ID}\n`)
-  return YOUTUBE_FALLBACK_ID
+function getLiveVideoId() {
+  process.stderr.write(`Usando ID: ${YOUTUBE_VIDEO_ID}\n`)
+  return YOUTUBE_VIDEO_ID
 }
 
 // Calibração — valores padrão derivados da câmera real (1280×720)
