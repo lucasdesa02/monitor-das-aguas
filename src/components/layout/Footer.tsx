@@ -130,7 +130,7 @@ export function Footer() {
 
         <div className="border-t border-slate-800 pt-6 flex flex-col sm:flex-row items-center justify-between text-xs text-slate-500">
           <p>© 2026 Monitor das Águas. Versão Pública e Experimental.</p>
-          <p className="mt-2 sm:mt-0">Desenvolvido com foco em transparência e segurança hidrológica.</p>
+          <p className="mt-2 sm:mt-0">Desenvolvido por <span className="text-teal-400 font-semibold">Lucas de Sá</span> com foco em transparência e segurança hidrológica.</p>
         </div>
       </div>
     </footer>

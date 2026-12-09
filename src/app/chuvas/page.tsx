@@ -130,6 +130,13 @@ function CustomTooltip({ active, payload, label }: {
 export default function ChuvasPage() {
   const [slug, setSlug] = useState('natividade-rj');
   const [period, setPeriod] = useState('48');
+
+  // Lê ?cidade= da URL para permitir link direto do card da página principal
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const cidade = params.get('cidade');
+    if (cidade && cidade in STATION_MAP) setSlug(cidade);
+  }, []);
   // Cache por cidade: nunca mostra dados de outra cidade, retorno instantâneo em cidades já visitadas
   const [fcCache, setFcCache] = useState<Record<string, WeatherForecastResult>>({});
   const [inpeFcCache, setInpeFcCache] = useState<Record<string, CptecForecast>>({});

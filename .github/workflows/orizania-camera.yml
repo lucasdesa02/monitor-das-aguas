@@ -28,9 +28,13 @@ jobs:
 
       - name: Instalar yt-dlp
         run: |
-          curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp \
-            -o /usr/local/bin/yt-dlp
-          chmod a+rx /usr/local/bin/yt-dlp
+          if curl -fL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp \
+              -o /usr/local/bin/yt-dlp 2>/dev/null; then
+            chmod a+rx /usr/local/bin/yt-dlp
+          else
+            echo "curl falhou — instalando via pip"
+            pip3 install -q yt-dlp
+          fi
           yt-dlp --version
 
       - name: Analisar frame da câmera

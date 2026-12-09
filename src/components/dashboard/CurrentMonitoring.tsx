@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   ResponsiveContainer,
   LineChart,
@@ -99,6 +100,7 @@ export function CurrentMonitoring() {
   const [cameraReadings, setCameraReadings] = useState<Record<string, CameraReading>>({});
   const [cameraHistory, setCameraHistory] = useState<Record<string, CurrentReading[]>>({});
   const now = useNow();
+  const router = useRouter();
   const mountedRef = useRef<boolean>(true);
 
   // Previsão de vazão GloFAS (Open-Meteo Flood API)
@@ -359,14 +361,11 @@ export function CurrentMonitoring() {
             : null;
 
           let rain24h: number | null = null;
-          let rainSourceLabel = '—';
 
           if (latestRainfall && latestRainfall.value !== null) {
             rain24h = latestRainfall.value;
-            rainSourceLabel = 'Observada (SGB)';
           } else if (era5Past24h !== null) {
             rain24h = era5Past24h;
-            rainSourceLabel = 'Observada (ERA5)';
           }
 
           const rain5d: number | null = forecast?.accumulated.next120h ?? null;
@@ -429,10 +428,6 @@ export function CurrentMonitoring() {
                   <p className="text-xs text-slate-600 flex items-center gap-1 mt-0.5 whitespace-nowrap overflow-hidden">
                     <Waves className="w-3.5 h-3.5 text-teal-600 shrink-0" />
                     <span className="shrink-0">{mun.river}</span>
-                    <span className="text-slate-400 shrink-0">•</span>
-                    <span className="text-slate-500 font-medium truncate">
-                      {isCamera ? mun.sourceDefault : (sourceInfo?.source || mun.sourceDefault)}
-                    </span>
                   </p>
                 </div>
                 <div className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold border ${statusBadge.color}`}>
@@ -491,8 +486,13 @@ export function CurrentMonitoring() {
                   )}
                 </div>
 
-                {/* Chuva */}
-                <div className="text-center border-x border-slate-200 px-1">
+                {/* Chuva — clicável → /chuvas?cidade=slug */}
+                <button
+                  type="button"
+                  onClick={() => router.push(`/chuvas?cidade=${mun.slug}`)}
+                  className="text-center border-x border-slate-200 px-1 w-full hover:bg-blue-50 transition-colors rounded cursor-pointer"
+                  title="Ver previsão de chuva completa"
+                >
                   <span className="text-[11px] uppercase tracking-wider font-semibold text-slate-500 flex items-center justify-center gap-1">
                     <Droplets className="w-3 h-3 text-blue-500" /> Chuva 24h
                   </span>
@@ -504,7 +504,6 @@ export function CurrentMonitoring() {
                         </span>
                         <span className="text-xs font-semibold text-blue-400"> mm</span>
                       </p>
-                      <p className="text-[10px] text-slate-500 truncate" title={rainSourceLabel}>{rainSourceLabel}</p>
                       {forecast && (forecast.accumulated.next24h ?? 0) > 0 && (
                         <p className="text-[10px] text-sky-500 font-semibold whitespace-nowrap">
                           ↑{(forecast.accumulated.next24h ?? 0).toFixed(0)} mm prev.
@@ -514,7 +513,7 @@ export function CurrentMonitoring() {
                   ) : (
                     <span className="text-sm font-medium text-slate-400">—</span>
                   )}
-                </div>
+                </button>
 
                 {/* Vazão */}
                 <div className="text-center">
@@ -619,7 +618,7 @@ export function CurrentMonitoring() {
                       <span className="text-slate-400">({var1h.trend})</span>
                     </>
                   ) : (
-                    <span className="text-slate-500">Variação 1h: estável ou aguardando leitura</span>
+                    <span className="text-slate-500 truncate">Aguardando leitura...</span>
                   )}
                 </span>
                 {!isCamera && mun.anaCode && <span className="text-[11px] text-slate-500">Cód. {mun.anaCode}</span>}
@@ -885,14 +884,6 @@ export function CurrentMonitoring() {
                   <BarChart2 className="w-3.5 h-3.5" />
                   Ver Gráfico
                 </button>
-                <a
-                  href={mun.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-slate-600 hover:text-teal-700 inline-flex items-center gap-0.5 underline font-medium text-xs"
-                >
-                  Fonte ↗
-                </a>
               </div>
             </article>
           );
