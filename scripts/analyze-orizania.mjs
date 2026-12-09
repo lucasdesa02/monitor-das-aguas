@@ -247,11 +247,16 @@ async function main() {
 
   process.stderr.write(`Fração=${fraction.toFixed(3)}  Nível=${rounded}m\n`)
 
-  // 6. Rejeitar leitura colada no fundo da escala: indica stream offline ou
-  //    thumbnail padrão do canal (imagem escura embaixo → falsa detecção).
+  // 6. Rejeitar leituras nas extremidades da escala: indica stream offline,
+  //    thumbnail padrão ou câmera fora de foco/calibração.
   if (fraction <= 0.02) {
     process.stderr.write('Fração ≤ 2% — provável thumbnail offline ou stream indisponível. Ignorando.\n')
     process.stdout.write(JSON.stringify({ level_m: null, error: 'stream_offline_or_uncalibrated', confidence: 'none' }) + '\n')
+    return
+  }
+  if (fraction >= 0.98) {
+    process.stderr.write('Fração ≥ 98% — imagem sem zona escura detectável; câmera fora de enquadramento ou recalibração necessária. Ignorando.\n')
+    process.stdout.write(JSON.stringify({ level_m: null, error: 'recalibration_needed', confidence: 'none' }) + '\n')
     return
   }
 
