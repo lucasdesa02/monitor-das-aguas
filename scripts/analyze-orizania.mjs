@@ -136,25 +136,25 @@ function findWaterSurface(data, width, height, channels, scanX, scanWidth, yTop,
     `stdMax=${maxStd.toFixed(1)}\n`
   )
 
-  // Estratégia 1: transição nítida brilho escuro (água) → claro (régua seca) — perfil suavizado
-  // + validação de zona sustentada: marcações são estreitas (2-3px), água é contínua
+  // Pré-check: se o fundo da varredura (perto do zero da régua) não está escuro,
+  // o rio está abaixo do zero e não há superfície detectável no range → retorna null.
+  const bottomSlice = profile.slice(-15)
+  const bottomAvg   = bottomSlice.reduce((s, p) => s + p.brightness, 0) / bottomSlice.length
+  const dryThresh   = minBright + contrast * 0.50
+  if (bottomAvg > dryThresh) {
+    process.stderr.write(`Pré-check: fundo seco (${bottomAvg.toFixed(0)} > ${dryThresh.toFixed(0)}) → rio abaixo do zero, sem leitura\n`)
+    return null
+  }
+
+  // Estratégia 1: transição escuro → claro subindo da base (pré-check já garantiu que há água no range)
   const darkThresh   = minBright + contrast * 0.35
   const brightThresh = minBright + contrast * 0.55
   for (let i = profile.length - 1; i > 2; i--) {
     const darkZone    = (profile[i].brightness + profile[Math.max(0, i-1)].brightness) / 2
     const brightAbove = profile[Math.max(0, i-3)].brightness
     if (darkZone < darkThresh && brightAbove > brightThresh) {
-      // Superfície real: abaixo = água (escura), acima = régua seca (clara) → grande diferença.
-      // Marcação falsa: acima e abaixo são régua seca → brilho médio similar → rejeitar.
-      const checkEnd   = Math.min(profile.length, i + 20)
-      const belowAvg   = profile.slice(i, checkEnd).reduce((s, p) => s + p.brightness, 0) / (checkEnd - i)
-      const aboveSlice = profile.slice(Math.max(0, i - 10), i)
-      const aboveAvg   = aboveSlice.length ? aboveSlice.reduce((s, p) => s + p.brightness, 0) / aboveSlice.length : brightAbove
-      if (belowAvg < aboveAvg * 0.75) {
-        process.stderr.write(`Est.1 — Y=${profile[i].y} validada (abaixo=${belowAvg.toFixed(0)} vs acima=${aboveAvg.toFixed(0)})\n`)
-        return profile[i].y
-      }
-      process.stderr.write(`Est.1 — Y=${profile[i].y} rejeitada (abaixo=${belowAvg.toFixed(0)} ≥ acima*0.75=${(aboveAvg*0.75).toFixed(0)})\n`)
+      process.stderr.write(`Est.1 — Y=${profile[i].y} escuro=${darkZone.toFixed(0)} claro=${brightAbove.toFixed(0)}\n`)
+      return profile[i].y
     }
   }
 
