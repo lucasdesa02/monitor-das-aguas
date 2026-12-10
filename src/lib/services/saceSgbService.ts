@@ -82,8 +82,8 @@ export async function fetchSaceStation(slug: string): Promise<SaceSgbData | null
 
   try {
     const [cotaRes, chuvaRes] = await Promise.all([
-      fetch(`${BASE}/muriae_${pm}_cota.csv`,  { next: { revalidate: 900 }, signal: AbortSignal.timeout(10_000) }),
-      fetch(`${BASE}/muriae_${pm}_chuva.csv`, { next: { revalidate: 900 }, signal: AbortSignal.timeout(10_000) }),
+      fetch(`${BASE}/muriae_${pm}_cota.csv`,  { cache: 'no-store', signal: AbortSignal.timeout(10_000) }),
+      fetch(`${BASE}/muriae_${pm}_chuva.csv`, { cache: 'no-store', signal: AbortSignal.timeout(10_000) }),
     ]);
 
     const [cotaText, chuvaText] = await Promise.all([

@@ -360,11 +360,13 @@ export function CurrentMonitoring() {
               ) / 10
             : null;
 
-          // ERA5 representa melhor a chuva sobre toda a bacia hidrográfica;
-          // estação pontual (CEMADEN/SNIRH) fica como fallback.
+          // Prioridade: SACE/SGB medido (quando disponível) → ERA5 (bacia) → CEMADEN/SNIRH (ponto)
+          const saceRain24h = saceDataMap[mun.slug]?.rainfall24hMm ?? null;
           let rain24h: number | null = null;
 
-          if (era5Past24h !== null) {
+          if (saceRain24h !== null && saceRain24h > 0) {
+            rain24h = saceRain24h;
+          } else if (era5Past24h !== null) {
             rain24h = era5Past24h;
           } else if (latestRainfall && latestRainfall.value !== null) {
             rain24h = latestRainfall.value;
