@@ -136,13 +136,14 @@ function findWaterSurface(data, width, height, channels, scanX, scanWidth, yTop,
     `stdMax=${maxStd.toFixed(1)}\n`
   )
 
-  // Pré-check: se o fundo da varredura (perto do zero da régua) não está escuro,
-  // o rio está abaixo do zero e não há superfície detectável no range → retorna null.
-  const bottomSlice = profile.slice(-15)
-  const bottomAvg   = bottomSlice.reduce((s, p) => s + p.brightness, 0) / bottomSlice.length
-  const dryThresh   = minBright + contrast * 0.50
-  if (bottomAvg > dryThresh) {
-    process.stderr.write(`Pré-check: fundo seco (${bottomAvg.toFixed(0)} > ${dryThresh.toFixed(0)}) → rio abaixo do zero, sem leitura\n`)
+  // Pré-check via variância: régua seca alterna marcas escuras e espaços claros → alta variância.
+  // Água é uniforme → baixa variância. Usa 50px do fundo (próximo ao zero da régua).
+  // Independe de brilho absoluto ou alinhamento de marcações.
+  const bottomSlice = profile.slice(-50)
+  const bottomMean  = bottomSlice.reduce((s, p) => s + p.brightness, 0) / bottomSlice.length
+  const bottomStd   = Math.sqrt(bottomSlice.reduce((s, p) => s + (p.brightness - bottomMean) ** 2, 0) / bottomSlice.length)
+  if (bottomStd > 25) {
+    process.stderr.write(`Pré-check: fundo com alta variância (std=${bottomStd.toFixed(1)}) → régua seca, rio abaixo do zero\n`)
     return null
   }
 
