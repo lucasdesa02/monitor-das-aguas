@@ -86,8 +86,12 @@ const RULER_M_MIN     = parseFloat(process.env.RULER_M_MIN   || '0.0')
 
 /**
  * Detecta a superfície da água analisando o perfil de brilho da coluna da régua.
- * Varre de baixo para cima e encontra a transição de "escuro" (água) para "claro" (régua seca).
- * Mais robusto que detecção por cor, funciona tanto de dia quanto à noite.
+ *
+ * Melhorias v2:
+ *  - Suavização vertical 5px: elimina falsos mínimos de marcações da régua
+ *  - Variância horizontal: régua tem textura (marcações) → alta variância;
+ *    água é uniforme → baixa variância. Robusto à noite quando contraste cai.
+ *  - Estratégias reclassificadas: 1=transição, 2=variância, 3=queda brilho, 4=mínimo
  */
 function findWaterSurface(data, width, height, channels, scanX, scanWidth, yTop, yBottom) {
   const xStart = Math.max(0, scanX - Math.floor(scanWidth / 2))
@@ -96,54 +100,82 @@ function findWaterSurface(data, width, height, channels, scanX, scanWidth, yTop,
 
   if (span <= 0) return null
 
-  // Perfil de brilho médio para cada linha na faixa da régua
-  const profile = []
+  // Perfil bruto: brilho médio + desvio padrão horizontal por linha
+  const rawProfile = []
   for (let y = yTop; y <= yBottom; y++) {
-    let sum = 0
+    let sum = 0, sumSq = 0
     for (let x = xStart; x <= xEnd; x++) {
       const idx = (y * width + x) * channels
-      sum += (data[idx] + data[idx + 1] + data[idx + 2]) / 3
+      const b = (data[idx] + data[idx + 1] + data[idx + 2]) / 3
+      sum += b; sumSq += b * b
     }
-    profile.push({ y, brightness: sum / span })
+    const mean = sum / span
+    const stdDev = Math.sqrt(Math.max(0, sumSq / span - mean * mean))
+    rawProfile.push({ y, brightness: mean, stdDev })
   }
 
-  process.stderr.write(
-    `Perfil de brilho — min: ${Math.min(...profile.map(p => p.brightness)).toFixed(1)} ` +
-    `max: ${Math.max(...profile.map(p => p.brightness)).toFixed(1)}\n`
-  )
+  // Suavização vertical 5px — elimina ruído de marcações (2-3px de altura)
+  const SMOOTH = 5, half = Math.floor(SMOOTH / 2)
+  const profile = rawProfile.map((_, i) => {
+    const s = Math.max(0, i - half), e = Math.min(rawProfile.length - 1, i + half), n = e - s + 1
+    const slice = rawProfile.slice(s, e + 1)
+    return {
+      y: rawProfile[i].y,
+      brightness: slice.reduce((a, p) => a + p.brightness, 0) / n,
+      stdDev:     slice.reduce((a, p) => a + p.stdDev,     0) / n,
+    }
+  })
 
   const minBright = Math.min(...profile.map(p => p.brightness))
   const maxBright = Math.max(...profile.map(p => p.brightness))
   const contrast  = maxBright - minBright
+  const maxStd    = Math.max(...profile.map(p => p.stdDev))
 
-  // Estratégia 1: transição nítida de escuro (água) → claro (régua seca)
-  // Adaptativa: detecta contraste relativo à faixa de brilho da imagem
-  const darkThresh  = minBright + contrast * 0.35   // 35% acima do mínimo
-  const brightThresh = minBright + contrast * 0.55   // 55% acima do mínimo
+  process.stderr.write(
+    `Perfil — brilho min=${minBright.toFixed(1)} max=${maxBright.toFixed(1)} contrast=${contrast.toFixed(1)} ` +
+    `stdMax=${maxStd.toFixed(1)}\n`
+  )
+
+  // Estratégia 1: transição nítida brilho escuro (água) → claro (régua seca) — perfil suavizado
+  const darkThresh   = minBright + contrast * 0.35
+  const brightThresh = minBright + contrast * 0.55
   for (let i = profile.length - 1; i > 2; i--) {
     const darkZone    = (profile[i].brightness + profile[Math.max(0, i-1)].brightness) / 2
     const brightAbove = profile[Math.max(0, i-3)].brightness
     if (darkZone < darkThresh && brightAbove > brightThresh) {
-      process.stderr.write(`Transição água→régua em Y=${profile[i].y} (escuro=${darkZone.toFixed(0)}, claro=${brightAbove.toFixed(0)}, thresh=${darkThresh.toFixed(0)}/${brightThresh.toFixed(0)})\n`)
+      process.stderr.write(`Est.1 (transição) — Y=${profile[i].y} escuro=${darkZone.toFixed(0)} claro=${brightAbove.toFixed(0)}\n`)
       return profile[i].y
     }
   }
 
-  // Estratégia 2: encontrar a primeira queda de brilho vindo de baixo
-  // Margem de 10px para evitar artefato de borda inferior (Y≈Y_MIN → fraction≈0 → rejeitado)
+  // Estratégia 2: variância — régua tem marcações (alta variância), água é uniforme (baixa)
+  // Varre de baixo para cima procurando onde variância sobe: isso é a superfície da água
+  if (maxStd > 4) {
+    const varThresh    = maxStd * 0.35
+    const BOTTOM_MARGIN = 10
+    for (let i = profile.length - 1 - BOTTOM_MARGIN; i >= 2; i--) {
+      const varAbove = profile[Math.max(0, i - 3)].stdDev
+      if (profile[i].stdDev < varThresh && varAbove > varThresh) {
+        process.stderr.write(`Est.2 (variância) — Y=${profile[i].y} stdAbaixo=${profile[i].stdDev.toFixed(1)} stdAcima=${varAbove.toFixed(1)}\n`)
+        return profile[i].y
+      }
+    }
+  }
+
+  // Estratégia 3: primeira queda de brilho vindo de baixo (com margem anti-borda)
   const BOTTOM_MARGIN = 10
   const darkLine = minBright + contrast * 0.35
   for (let i = profile.length - 1 - BOTTOM_MARGIN; i >= 0; i--) {
     if (profile[i].brightness < darkLine) {
-      process.stderr.write(`Estratégia 2 — transição escura em Y=${profile[i].y} (${profile[i].brightness.toFixed(0)} < ${darkLine.toFixed(0)})\n`)
+      process.stderr.write(`Est.3 (brilho) — Y=${profile[i].y} b=${profile[i].brightness.toFixed(0)} < ${darkLine.toFixed(0)}\n`)
       return profile[i].y
     }
   }
 
-  // Estratégia 3: linha de brilho mínimo
+  // Estratégia 4: linha de brilho mínimo (último recurso)
   if (contrast > 15) {
     const minEntry = profile.reduce((a, b) => a.brightness < b.brightness ? a : b)
-    process.stderr.write(`Estratégia 3 — brilho mínimo em Y=${minEntry.y} (${minBright.toFixed(0)})\n`)
+    process.stderr.write(`Est.4 (mínimo) — Y=${minEntry.y} b=${minBright.toFixed(0)}\n`)
     return minEntry.y
   }
 
@@ -325,7 +357,28 @@ async function main() {
 
   // Confiança: alta se calibrado via vars, média se usando defaults
   const isCalibrated = process.env.RULER_SCAN_X || process.env.RULER_Y_MAX
-  const confidence = isCalibrated ? 'high' : 'medium'
+  let confidence = isCalibrated ? 'high' : 'medium'
+
+  // Validação temporal — lê leitura anterior do arquivo de saída (se existir)
+  // e rejeita saltos > 1.0m em 10 min (implausível fisicamente)
+  try {
+    const prevJson = JSON.parse(await fs.readFile('/tmp/orizania-prev.json', 'utf8').catch(() => 'null'))
+    if (prevJson?.level_m != null) {
+      const delta = Math.abs(rounded - prevJson.level_m)
+      if (delta > 1.0) {
+        process.stderr.write(`Salto implausível: ${prevJson.level_m}m → ${rounded}m (Δ=${delta.toFixed(2)}m). Rejeitando.\n`)
+        process.stdout.write(JSON.stringify({ level_m: null, error: 'implausible_jump', raw_m: rounded, prev_m: prevJson.level_m, confidence: 'none' }) + '\n')
+        return
+      }
+      if (delta > 0.5) {
+        process.stderr.write(`Salto grande: ${prevJson.level_m}m → ${rounded}m (Δ=${delta.toFixed(2)}m). Confiança reduzida.\n`)
+        confidence = 'low'
+      }
+    }
+  } catch { /* sem leitura anterior — ok */ }
+
+  // Salva leitura atual para próxima validação temporal
+  await fs.writeFile('/tmp/orizania-prev.json', JSON.stringify({ level_m: rounded, ts: Date.now() })).catch(() => {})
 
   process.stdout.write(JSON.stringify({ level_m: rounded, confidence, source: 'camera-youtube' }) + '\n')
 }
