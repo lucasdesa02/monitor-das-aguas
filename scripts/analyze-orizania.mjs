@@ -136,14 +136,16 @@ function findWaterSurface(data, width, height, channels, scanX, scanWidth, yTop,
     `stdMax=${maxStd.toFixed(1)}\n`
   )
 
-  // Pré-check via variância: régua seca alterna marcas escuras e espaços claros → alta variância.
-  // Água é uniforme → baixa variância. Usa 50px do fundo (próximo ao zero da régua).
-  // Independe de brilho absoluto ou alinhamento de marcações.
-  const bottomSlice = profile.slice(-50)
-  const bottomMean  = bottomSlice.reduce((s, p) => s + p.brightness, 0) / bottomSlice.length
-  const bottomStd   = Math.sqrt(bottomSlice.reduce((s, p) => s + (p.brightness - bottomMean) ** 2, 0) / bottomSlice.length)
-  if (bottomStd > 25) {
-    process.stderr.write(`Pré-check: fundo com alta variância (std=${bottomStd.toFixed(1)}) → régua seca, rio abaixo do zero\n`)
+  // Pré-check via variância do perfil BRUTO (antes da suavização).
+  // Régua seca: marcas escuras (~80) alternando com espaços claros (~200) → std ≈ 60.
+  // Água: uniforme escura → std ≈ 5–15.
+  // A suavização de 5px reduz std de 60→14 mascarando o padrão; por isso usa rawProfile.
+  const rawBottom = rawProfile.slice(-50)
+  const rawBotMean = rawBottom.reduce((s, p) => s + p.brightness, 0) / rawBottom.length
+  const rawBotStd  = Math.sqrt(rawBottom.reduce((s, p) => s + (p.brightness - rawBotMean) ** 2, 0) / rawBottom.length)
+  process.stderr.write(`Pré-check: rawBotStd=${rawBotStd.toFixed(1)} rawBotMean=${rawBotMean.toFixed(1)}\n`)
+  if (rawBotStd > 25) {
+    process.stderr.write(`Pré-check: régua seca → rio abaixo do zero, sem leitura\n`)
     return null
   }
 
