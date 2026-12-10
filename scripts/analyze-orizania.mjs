@@ -144,16 +144,17 @@ function findWaterSurface(data, width, height, channels, scanX, scanWidth, yTop,
     const darkZone    = (profile[i].brightness + profile[Math.max(0, i-1)].brightness) / 2
     const brightAbove = profile[Math.max(0, i-3)].brightness
     if (darkZone < darkThresh && brightAbove > brightThresh) {
-      // Conta quantos dos próximos 20px abaixo são escuros.
-      // Marcação da régua: ~8/20 escuros (régua seca alterna claro/escuro).
-      // Superfície real: ≥12/20 escuros (água é zona escura contínua).
-      const checkEnd = Math.min(profile.length, i + 20)
-      const belowDark = profile.slice(i, checkEnd).filter(p => p.brightness < darkThresh).length
-      if (belowDark >= 12) {
-        process.stderr.write(`Est.1 (transição) — Y=${profile[i].y} validada (${belowDark}/20 escuros abaixo)\n`)
+      // Superfície real: abaixo = água (escura), acima = régua seca (clara) → grande diferença.
+      // Marcação falsa: acima e abaixo são régua seca → brilho médio similar → rejeitar.
+      const checkEnd   = Math.min(profile.length, i + 20)
+      const belowAvg   = profile.slice(i, checkEnd).reduce((s, p) => s + p.brightness, 0) / (checkEnd - i)
+      const aboveSlice = profile.slice(Math.max(0, i - 10), i)
+      const aboveAvg   = aboveSlice.length ? aboveSlice.reduce((s, p) => s + p.brightness, 0) / aboveSlice.length : brightAbove
+      if (belowAvg < aboveAvg * 0.75) {
+        process.stderr.write(`Est.1 — Y=${profile[i].y} validada (abaixo=${belowAvg.toFixed(0)} vs acima=${aboveAvg.toFixed(0)})\n`)
         return profile[i].y
       }
-      process.stderr.write(`Est.1 — Y=${profile[i].y} rejeitada (marcação? ${belowDark}/20 escuros)\n`)
+      process.stderr.write(`Est.1 — Y=${profile[i].y} rejeitada (abaixo=${belowAvg.toFixed(0)} ≥ acima*0.75=${(aboveAvg*0.75).toFixed(0)})\n`)
     }
   }
 
