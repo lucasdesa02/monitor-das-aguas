@@ -260,7 +260,7 @@ export function CurrentMonitoring() {
       }
     };
     fetchCamera();
-    const interval = setInterval(fetchCamera, 15 * 60 * 1000);
+    const interval = setInterval(fetchCamera, 5 * 60 * 1000);
     return () => clearInterval(interval);
   }, []);
 
@@ -340,7 +340,13 @@ export function CurrentMonitoring() {
           const observedAtStr = isCamera
             ? (cameraHasReading ? (cameraData?.timestamp ?? undefined) : undefined)
             : sourceInfo?.observedAt;
-          const dataAge = getDataAgeInfo(observedAtStr);
+          // Badge de "dados atrasados": para câmera usa last_checked (última execução do script),
+          // não timestamp (última detecção bem-sucedida), para não alertar quando o script roda
+          // normalmente mas não consegue detectar (ex: câmera temporariamente fora ou sem contraste).
+          const ageRefStr = isCamera
+            ? (cameraData?.last_checked ?? observedAtStr)
+            : observedAtStr;
+          const dataAge = getDataAgeInfo(ageRefStr);
           const formattedObs = formatObservedTime(observedAtStr);
 
           // Cotas de referência
