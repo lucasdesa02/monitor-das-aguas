@@ -137,14 +137,23 @@ function findWaterSurface(data, width, height, channels, scanX, scanWidth, yTop,
   )
 
   // Estratégia 1: transição nítida brilho escuro (água) → claro (régua seca) — perfil suavizado
+  // + validação de zona sustentada: marcações são estreitas (2-3px), água é contínua
   const darkThresh   = minBright + contrast * 0.35
   const brightThresh = minBright + contrast * 0.55
   for (let i = profile.length - 1; i > 2; i--) {
     const darkZone    = (profile[i].brightness + profile[Math.max(0, i-1)].brightness) / 2
     const brightAbove = profile[Math.max(0, i-3)].brightness
     if (darkZone < darkThresh && brightAbove > brightThresh) {
-      process.stderr.write(`Est.1 (transição) — Y=${profile[i].y} escuro=${darkZone.toFixed(0)} claro=${brightAbove.toFixed(0)}\n`)
-      return profile[i].y
+      // Conta quantos dos próximos 20px abaixo são escuros.
+      // Marcação da régua: ~8/20 escuros (régua seca alterna claro/escuro).
+      // Superfície real: ≥12/20 escuros (água é zona escura contínua).
+      const checkEnd = Math.min(profile.length, i + 20)
+      const belowDark = profile.slice(i, checkEnd).filter(p => p.brightness < darkThresh).length
+      if (belowDark >= 12) {
+        process.stderr.write(`Est.1 (transição) — Y=${profile[i].y} validada (${belowDark}/20 escuros abaixo)\n`)
+        return profile[i].y
+      }
+      process.stderr.write(`Est.1 — Y=${profile[i].y} rejeitada (marcação? ${belowDark}/20 escuros)\n`)
     }
   }
 
