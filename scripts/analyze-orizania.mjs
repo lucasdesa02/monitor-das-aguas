@@ -154,6 +154,41 @@ async function captureFrameViaYtDlp(videoId) {
   }
 }
 
+/**
+ * Consulta GitHub Models (GPT-4o-mini) para segunda opinião visual sobre o nível.
+ * @returns {{ nivel_m: number|null, abaixo_de_zero: boolean, visivel: boolean } | null}
+ */
+async function consultarIA(frameBuffer) {
+  const token = process.env.GITHUB_TOKEN
+  if (!token) return null
+  try {
+    const smallBuf = await sharp(frameBuffer).resize({ width: 640 }).jpeg({ quality: 70 }).toBuffer()
+    const b64 = smallBuf.toString('base64')
+    const res = await fetch('https://models.github.ai/inference/chat/completions', {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: 'openai/gpt-4o-mini',
+        messages: [{ role: 'user', content: [
+          { type: 'text', text: 'Esta é uma régua linimétrica de rio em metros, com marcas 1, 2 e 3 e o zero na base. Em que altura está a superfície da água? Responda só JSON: {"nivel_m": número ou null, "abaixo_de_zero": true/false, "visivel": true/false}' },
+          { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${b64}` } },
+        ]}],
+        max_tokens: 100,
+      }),
+      signal: AbortSignal.timeout(20_000),
+    })
+    const raw = await res.text()
+    process.stderr.write(`IA raw: ${raw}\n`)
+    if (!res.ok) return null
+    const content = JSON.parse(raw).choices?.[0]?.message?.content ?? ''
+    const match = content.match(/\{[\s\S]*?\}/)
+    return match ? JSON.parse(match[0]) : null
+  } catch (err) {
+    process.stderr.write(`IA falhou: ${err.message}\n`)
+    return null
+  }
+}
+
 async function main() {
   // 1. Resolver ID da live atual (apenas se keyword de Orizânia for encontrada)
   const videoId = await getLiveVideoId()
@@ -241,8 +276,19 @@ async function main() {
 
   if (deteccao === 'abaixo_de_zero') {
     process.stderr.write('Rio abaixo do zero da régua.\n')
+    let confidence = usedThumbnail ? 'low' : 'high'
+    const extra = {}
+    const ia = await consultarIA(buffer)
+    if (ia?.visivel) {
+      if (ia.abaixo_de_zero) {
+        confidence = usedThumbnail ? 'medium' : 'high'
+      } else {
+        confidence = 'low'
+        if (ia.nivel_m !== null) extra.ia_nivel_m = ia.nivel_m
+      }
+    }
     await fs.writeFile('/tmp/orizania-prev.json', JSON.stringify({ level_m: 0, below_zero: true, ts: Date.now() })).catch(() => {})
-    process.stdout.write(JSON.stringify({ level_m: 0, below_zero: true, confidence: usedThumbnail ? 'low' : 'high', source: usedThumbnail ? 'thumbnail' : 'camera-youtube' }) + '\n')
+    process.stdout.write(JSON.stringify({ level_m: 0, below_zero: true, confidence, source: usedThumbnail ? 'thumbnail' : 'camera-youtube', ...extra }) + '\n')
     return
   }
 
@@ -291,12 +337,11 @@ async function main() {
     return
   }
 
-  // Confiança: alta se calibrado via vars, média se usando defaults
+  // Confiança base: alta se calibrado via vars, média se defaults, baixa se thumbnail
   const isCalibrated = process.env.RULER_SCAN_X || process.env.RULER_Y_MAX
-  let confidence = isCalibrated ? 'high' : 'medium'
+  let confidence = usedThumbnail ? 'low' : (isCalibrated ? 'high' : 'medium')
 
-  // Validação temporal — lê leitura anterior do arquivo de saída (se existir)
-  // e rejeita saltos > 1.0m em 10 min (implausível fisicamente)
+  // Validação temporal — rejeita saltos > 1.0m em 10 min (implausível fisicamente)
   try {
     const prevJson = JSON.parse(await fs.readFile('/tmp/orizania-prev.json', 'utf8').catch(() => 'null'))
     if (prevJson?.level_m != null) {
@@ -313,10 +358,23 @@ async function main() {
     }
   } catch { /* sem leitura anterior — ok */ }
 
+  // Segunda opinião via GitHub Models
+  const extra = {}
+  const ia = await consultarIA(buffer)
+  if (ia?.visivel) {
+    const agree = ia.nivel_m !== null && Math.abs(ia.nivel_m - rounded) <= 0.10
+    if (agree) {
+      confidence = usedThumbnail ? 'medium' : 'high'
+    } else {
+      confidence = 'low'
+      if (ia.nivel_m !== null) extra.ia_nivel_m = ia.nivel_m
+    }
+  }
+
   // Salva leitura atual para próxima validação temporal
   await fs.writeFile('/tmp/orizania-prev.json', JSON.stringify({ level_m: rounded, ts: Date.now() })).catch(() => {})
 
-  process.stdout.write(JSON.stringify({ level_m: rounded, confidence: usedThumbnail ? 'low' : confidence, source: usedThumbnail ? 'thumbnail' : 'camera-youtube' }) + '\n')
+  process.stdout.write(JSON.stringify({ level_m: rounded, confidence, source: usedThumbnail ? 'thumbnail' : 'camera-youtube', ...extra }) + '\n')
 }
 
 main().catch(err => {

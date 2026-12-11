@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  models: read
 
 jobs:
   capture-level:
@@ -77,6 +78,7 @@ jobs:
           RULER_M_MAX:     ${{ vars.RULER_M_MAX }}
           RULER_M_MIN:     ${{ vars.RULER_M_MIN }}
           YOUTUBE_COOKIES_FILE: /tmp/yt-cookies.txt
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Publicar dados na branch camera-data
         run: |
@@ -87,14 +89,10 @@ jobs:
           LEVEL="${{ steps.analyze.outputs.level }}"
           CONFIDENCE="${{ steps.analyze.outputs.confidence }}"
 
-          # JSON de resultado — sempre atualiza last_checked; level_m apenas se detectado
-          if [ -n "$LEVEL" ]; then
-            echo "{\"level_m\": $LEVEL, \"timestamp\": \"$TIMESTAMP\", \"confidence\": \"$CONFIDENCE\", \"source\": \"camera-youtube\", \"last_checked\": \"$TIMESTAMP\"}" \
-              > /tmp/orizania-latest.json
-          else
-            echo "{\"level_m\": null, \"timestamp\": null, \"confidence\": null, \"source\": \"camera-youtube\", \"last_checked\": \"$TIMESTAMP\"}" \
-              > /tmp/orizania-latest.json
-          fi
+          # JSON de resultado — preserva todos os campos do script (below_zero, source, ia_nivel_m…)
+          jq --arg ts "$TIMESTAMP" \
+            '. + {timestamp: (if .level_m != null then $ts else null end), last_checked: $ts}' \
+            /tmp/orizania-result.json > /tmp/orizania-latest.json
 
           # Buscar ou criar branch camera-data
           if git fetch origin camera-data 2>/dev/null; then
@@ -104,12 +102,14 @@ jobs:
             git rm -rf . 2>/dev/null || true
           fi
 
-          # Histórico: acumula apenas leituras com nível detectado (últimas 96 = ≈48h)
+          # Histórico: acumula leituras detectadas (incl. below_zero), últimas 96 = ≈48h
           if [ -n "$LEVEL" ]; then
             EXISTING="[]"
             [ -f orizania-history.json ] && EXISTING=$(cat orizania-history.json)
-            NEW_ENTRY="{\"level_m\": $LEVEL, \"timestamp\": \"$TIMESTAMP\", \"confidence\": \"$CONFIDENCE\"}"
-            echo "$EXISTING" | jq ". + [$NEW_ENTRY] | .[-96:]" > orizania-history.json
+            NEW_ENTRY=$(jq --arg ts "$TIMESTAMP" \
+              '{level_m: .level_m, below_zero: .below_zero, timestamp: $ts, confidence: .confidence}' \
+              /tmp/orizania-result.json)
+            echo "$EXISTING" | jq --argjson e "$NEW_ENTRY" '. + [$e] | .[-96:]' > orizania-history.json
             git add orizania-history.json
           fi
 

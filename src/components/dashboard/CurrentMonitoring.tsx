@@ -65,7 +65,7 @@ interface CameraReading {
   confidence?: string;
   error?: string;
   last_checked?: string | null;
-  history?: Array<{ level_m: number; timestamp: string; confidence: string }>;
+  history?: Array<{ level_m: number; below_zero?: boolean; timestamp: string; confidence: string }>;
 }
 
 const MUNICIPALITIES_CONFIG: MunicipalityCardInfo[] = [
@@ -244,7 +244,7 @@ export function CurrentMonitoring() {
         setCameraReadings(prev => ({ ...prev, 'orizania-mg': data }));
         if (data.history && data.history.length > 0) {
           const readings: CurrentReading[] = data.history
-            .filter(e => e.level_m != null && e.level_m > 0 && e.timestamp)
+            .filter(e => e.timestamp && (e.below_zero || (e.level_m != null && e.level_m > 0)))
             .map(e => ({
               time: new Date(e.timestamp).getTime(),
               value: Math.round(e.level_m * 100),
