@@ -339,6 +339,7 @@ export function CurrentMonitoring() {
           // Para câmera: só mostra timestamp quando há leitura válida atual (stream online)
           const isBelowZero = isCamera && cameraData?.below_zero === true
           const cameraHasReading = isCamera && (isBelowZero || (cameraData?.level_m != null && cameraData.level_m > 0));
+          const cameraInVerification = isCamera && cameraData?.level_m == null && (cameraData?.error === 'divergencia' || cameraData?.error === 'salto_nao_confirmado');
           const observedAtStr = isCamera
             ? (cameraHasReading ? (cameraData?.timestamp ?? undefined) : undefined)
             : sourceInfo?.observedAt;
@@ -409,6 +410,9 @@ export function CurrentMonitoring() {
             } else if (currentLevelM >= thresholds.attention) {
               statusBadge = { label: 'Atenção', color: 'bg-amber-100 text-amber-800 border-amber-300', icon: AlertCircle };
             }
+          }
+          if (cameraInVerification) {
+            statusBadge = { label: '—', color: 'bg-slate-100 text-slate-500 border-slate-200', icon: Clock };
           }
 
           // Variação e tendência 1h
@@ -495,6 +499,8 @@ export function CurrentMonitoring() {
                       <p className="text-xl sm:text-2xl font-black text-slate-900">{currentLevelM.toFixed(2)} m</p>
                       <p className="text-[11px] text-slate-500">{currentLevelCm?.toFixed(0)} cm</p>
                     </>
+                  ) : cameraInVerification ? (
+                    <span className="text-sm font-medium text-amber-600">Leitura em verificação</span>
                   ) : (
                     <span className="text-sm font-medium text-slate-400">Sem leitura</span>
                   )}
