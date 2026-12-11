@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: write
+  issues: write     # para abrir/fechar a Issue de aviso quando a captura ao vivo falha
 
 concurrency:
   group: orizania-camera
@@ -42,11 +43,20 @@ jobs:
         with:
           deno-version: v2.x
 
-      - name: Instalar ffmpeg (tira o frame do vídeo ao vivo; não vem mais no Ubuntu 26.04 do GitHub)
+      - name: Instalar ffmpeg (binário pronto, ~20 s; o apt-get levava mais de 5 min)
+        timeout-minutes: 8
         run: |
           if ! command -v ffmpeg >/dev/null; then
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq ffmpeg
+            URL=https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz
+            if curl -fsSL "$URL" -o /tmp/ffmpeg.tar.xz; then
+              mkdir -p /tmp/ffmpeg && tar -xJf /tmp/ffmpeg.tar.xz -C /tmp/ffmpeg --strip-components=1
+              sudo install -m 755 /tmp/ffmpeg/bin/ffmpeg /usr/local/bin/ffmpeg
+            else
+              echo "download do binário falhou — usando apt-get (lento)"
+              echo 'path-exclude /usr/share/man/*' | sudo tee /etc/dpkg/dpkg.cfg.d/01-nodoc >/dev/null
+              sudo apt-get update -qq
+              sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ffmpeg
+            fi
           fi
           ffmpeg -version | head -1
 
@@ -71,7 +81,7 @@ jobs:
 
       - name: Leituras a cada 10 minutos (~5h50)
         run: |
-          chmod +x scripts/publicar-orizania.sh
+          chmod +x scripts/publicar-orizania.sh scripts/alertar-captura.sh
           INICIO=$(date +%s)
           LIMITE=$((340 * 60))
           N=0
@@ -79,12 +89,13 @@ jobs:
             N=$((N + 1))
             CICLO=$(date +%s)
             echo "::group::Leitura $N — $(date -u +%H:%M) UTC"
-            rm -f /tmp/orizania-frame.jpg /tmp/orizania-recorte-ia.jpg
+            rm -f /tmp/orizania-frame.jpg /tmp/orizania-recorte-ia.jpg /tmp/orizania-captura.txt
             node scripts/analyze-orizania.mjs > /tmp/orizania-result.json 2>/tmp/orizania-log.txt \
               || echo "node falhou com código $?"
             cat /tmp/orizania-log.txt || true
             echo "Resultado: $(cat /tmp/orizania-result.json 2>/dev/null)"
             scripts/publicar-orizania.sh || echo "publicação falhou nesta leitura — seguindo"
+            scripts/alertar-captura.sh || echo "aviso falhou nesta leitura — seguindo"
             echo "::endgroup::"
             ESPERA=$(( 600 - ($(date +%s) - CICLO) ))
             [ $ESPERA -gt 0 ] && sleep $ESPERA
@@ -100,4 +111,5 @@ jobs:
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
           GEMINI_MODEL_BACKUP: ${{ vars.GEMINI_MODEL_BACKUP }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           YOUTUBE_COOKIES_FILE: /tmp/yt-cookies.txt

@@ -131,6 +131,7 @@ async function captureFrameViaYtDlp(videoId) {
         process.stderr.write(usandoCookies
           ? '⚠ COOKIES RECUSADOS OU EXPIRADOS: exporte de novo (janela anônima) e atualize o secret YOUTUBE_COOKIES\n'
           : '⚠ YouTube pediu login: configure o secret YOUTUBE_COOKIES\n')
+        await fs.writeFile('/tmp/orizania-captura.txt', usandoCookies ? 'cookies_expirados' : 'sem_cookies').catch(() => {})
         return null   // trocar de cliente não resolve bloqueio de login
       }
       continue
@@ -141,12 +142,14 @@ async function captureFrameViaYtDlp(videoId) {
       const buffer = await fs.readFile(FRAME_PATH)
       const meta = await sharp(buffer).metadata()
       process.stderr.write(`Frame AO VIVO capturado (cliente ${nome}): ${meta.width}×${meta.height}, ${buffer.length} bytes\n`)
+      await fs.writeFile('/tmp/orizania-captura.txt', `ao_vivo ${nome}`).catch(() => {})
       return buffer
     } catch (err) {
       process.stderr.write(`ffmpeg [cliente ${nome}]: ${(err.stderr || err.message).slice(0, 300)}\n`)
     }
   }
   process.stderr.write('yt-dlp: nenhum cliente do YouTube entregou vídeo\n')
+  await fs.writeFile('/tmp/orizania-captura.txt', 'sem_formato').catch(() => {})
   return null
 }
 
