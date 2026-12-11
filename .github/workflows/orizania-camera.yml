@@ -53,7 +53,7 @@ jobs:
       - name: Analisar frame da câmera
         id: analyze
         run: |
-          node scripts/analyze-orizania.mjs > /tmp/orizania-result.json 2>/tmp/orizania-log.txt
+          node scripts/analyze-orizania.mjs > /tmp/orizania-result.json 2>/tmp/orizania-log.txt || echo "node falhou com código $?"
           cat /tmp/orizania-log.txt || true
 
           LEVEL=$(jq -r 'if .level_m != null then .level_m else empty end' /tmp/orizania-result.json 2>/dev/null || echo "")
