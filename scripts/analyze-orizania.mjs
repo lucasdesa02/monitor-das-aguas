@@ -20,7 +20,7 @@ import { promisify } from 'util'
 import { promises as fs } from 'fs'
 import { createRequire } from 'module'
 const require = createRequire(import.meta.url)
-const { detectarLinhaAgua } = require('./detectarNivelRegua.js')
+const { detectarLinhaAgua } = require('./detectarNivelRegua.cjs')
 
 const execFileAsync = promisify(execFile)
 
