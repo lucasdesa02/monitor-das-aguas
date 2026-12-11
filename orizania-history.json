@@ -68,5 +68,11 @@
     "level_m": 0,
     "timestamp": "2026-12-11T02:42:53Z",
     "confidence": "low"
+  },
+  {
+    "level_m": 0,
+    "below_zero": true,
+    "timestamp": "2026-12-11T03:02:14Z",
+    "confidence": "low"
   }
 ]

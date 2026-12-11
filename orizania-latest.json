@@ -1,1 +1,8 @@
-{"level_m": 0, "timestamp": "2026-12-11T02:42:53Z", "confidence": "low", "source": "camera-youtube", "last_checked": "2026-12-11T02:42:53Z"}
+{
+  "level_m": 0,
+  "below_zero": true,
+  "confidence": "low",
+  "source": "thumbnail",
+  "timestamp": "2026-12-11T03:02:14Z",
+  "last_checked": "2026-12-11T03:02:14Z"
+}
