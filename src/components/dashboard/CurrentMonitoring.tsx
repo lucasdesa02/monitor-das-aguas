@@ -60,6 +60,7 @@ interface MunicipalityCardInfo {
 
 interface CameraReading {
   level_m: number | null;
+  below_zero?: boolean;
   timestamp: string | null;
   confidence?: string;
   error?: string;
@@ -336,7 +337,8 @@ export function CurrentMonitoring() {
           const err = isCamera ? null : errors[mun.slug];
 
           // Para câmera: só mostra timestamp quando há leitura válida atual (stream online)
-          const cameraHasReading = isCamera && cameraData?.level_m != null && cameraData.level_m > 0;
+          const isBelowZero = isCamera && cameraData?.below_zero === true
+          const cameraHasReading = isCamera && (isBelowZero || (cameraData?.level_m != null && cameraData.level_m > 0));
           const observedAtStr = isCamera
             ? (cameraHasReading ? (cameraData?.timestamp ?? undefined) : undefined)
             : sourceInfo?.observedAt;
@@ -486,6 +488,8 @@ export function CurrentMonitoring() {
                     <span className="text-lg font-bold text-slate-400 animate-pulse">...</span>
                   ) : err ? (
                     <span className="text-sm font-semibold text-red-600">Erro</span>
+                  ) : isBelowZero ? (
+                    <p className="text-base font-semibold text-slate-500">Abaixo de 0 m</p>
                   ) : currentLevelM !== null ? (
                     <>
                       <p className="text-xl sm:text-2xl font-black text-slate-900">{currentLevelM.toFixed(2)} m</p>

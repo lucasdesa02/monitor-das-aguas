@@ -26,6 +26,11 @@ jobs:
         working-directory: scripts
         run: npm install
 
+      - name: Instalar Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
       - name: Instalar yt-dlp
         run: |
           if curl -fL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp \
@@ -36,6 +41,14 @@ jobs:
             pip3 install -q yt-dlp
           fi
           yt-dlp --version
+
+      - name: Preparar cookies do YouTube
+        run: |
+          if [ -n "$YOUTUBE_COOKIES" ]; then
+            printf '%s' "$YOUTUBE_COOKIES" > /tmp/yt-cookies.txt
+          fi
+        env:
+          YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
 
       - name: Analisar frame da câmera
         id: analyze
@@ -63,6 +76,7 @@ jobs:
           RULER_Y_MIN:     ${{ vars.RULER_Y_MIN }}
           RULER_M_MAX:     ${{ vars.RULER_M_MAX }}
           RULER_M_MIN:     ${{ vars.RULER_M_MIN }}
+          YOUTUBE_COOKIES_FILE: /tmp/yt-cookies.txt
 
       - name: Publicar dados na branch camera-data
         run: |
