@@ -1,14 +1,1 @@
-[
-  {
-    "level_m": 0,
-    "below_zero": true,
-    "timestamp": "2026-12-11T03:13:15Z",
-    "confidence": "low"
-  },
-  {
-    "level_m": 2.66,
-    "below_zero": null,
-    "timestamp": "2026-12-11T15:24:30Z",
-    "confidence": "low"
-  }
-]
+[]
