@@ -15,7 +15,10 @@
  *   RULER_Y_MIN   Y da marca de RULER_M_MIN (0 m, base). Padrão 611.
  *   RULER_M_MAX / RULER_M_MIN  Padrão 3 / 0.
  *   GEMINI_API_KEY (secret)  Chave gratuita do Google AI Studio. Sem ela, roda só o algoritmo.
- *   GEMINI_MODEL   (opcional) Força um modelo; senão o script escolhe o Flash disponível.
+ *   GEMINI_MODEL         (opcional) Força o modelo principal; senão usa o Flash estável mais recente.
+ *   GEMINI_MODEL_BACKUP  (opcional) Força o modelo reserva; senão usa o Flash-Lite mais recente (mais rápido, usado
+ *              quando o principal demora demais, falha ou bate no limite gratuito).
+ *   YOUTUBE_COOKIES (secret)  Cookies de uma conta Google (de preferência secundária) para captura ao vivo.
  */
 
 import sharp from 'sharp'
@@ -95,9 +98,14 @@ async function captureFrameViaYtDlp(videoId) {
       '--get-url',
     ]
     const cookiesFile = process.env.YOUTUBE_COOKIES_FILE
+    let usandoCookies = false
     if (cookiesFile) {
-      try { await fs.access(cookiesFile); ytdlpArgs.unshift('--cookies', cookiesFile) } catch {}
+      try { await fs.access(cookiesFile); ytdlpArgs.unshift('--cookies', cookiesFile); usandoCookies = true } catch {}
     }
+    process.stderr.write(usandoCookies
+      ? 'yt-dlp: usando cookies do secret YOUTUBE_COOKIES\n'
+      : 'yt-dlp: SEM cookies (secret YOUTUBE_COOKIES vazio) — o YouTube deve bloquear\n')
+    captureFrameViaYtDlp.usandoCookies = usandoCookies
     ytdlpArgs.push(`https://www.youtube.com/watch?v=${videoId}`)
     const { stdout } = await execFileAsync('yt-dlp', ytdlpArgs, { timeout: 30_000 })
 
@@ -115,6 +123,9 @@ async function captureFrameViaYtDlp(videoId) {
     return buffer
   } catch (err) {
     process.stderr.write(`yt-dlp/ffmpeg: ${err.message}\n`)
+    if (captureFrameViaYtDlp.usandoCookies && /not a bot|Sign in|cookies/i.test(err.message)) {
+      process.stderr.write('⚠ COOKIES RECUSADOS OU EXPIRADOS: exporte de novo (janela anônima) e atualize o secret YOUTUBE_COOKIES\n')
+    }
     return null
   }
 }
@@ -170,31 +181,37 @@ async function montarRecorteIA(frame1080, xRegua) {
 }
 
 /**
- * Escolhe o modelo do Gemini: usa GEMINI_MODEL se definido; senão pergunta à API
- * quais modelos a chave pode usar e pega o "flash" mais recente (o plano gratuito
- * cobre os modelos Flash, e os nomes mudam a cada versão).
+ * Escolhe dois modelos do Gemini: principal e reserva.
+ *   Principal: GEMINI_MODEL, ou o Flash estável mais recente.
+ *   Reserva:   GEMINI_MODEL_BACKUP, ou o Flash-Lite mais recente (mais rápido, usado
+ *              quando o principal demora demais, falha ou bate no limite gratuito).
+ * Os nomes mudam a cada versão, por isso a lista vem da própria API.
  */
-async function escolherModeloGemini(chave) {
-  if (process.env.GEMINI_MODEL) return process.env.GEMINI_MODEL
-  const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', {
-    headers: { 'x-goog-api-key': chave },
-    signal: AbortSignal.timeout(30_000),
-  })
-  if (!res.ok) throw new Error(`listar modelos: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`)
-  const { models = [] } = await res.json()
-  const candidatos = models
-    .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
-    .map((m) => m.name.replace(/^models\//, ''))
-    .filter((n) => /flash/i.test(n) && !/(image|tts|audio|live|embedding|thinking-exp)/i.test(n))
-  // Prefere versões estáveis (sem "preview"/"exp") e números maiores
+async function escolherModelosGemini(chave) {
+  let disponiveis = []
+  try {
+    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', {
+      headers: { 'x-goog-api-key': chave },
+      signal: AbortSignal.timeout(30_000),
+    })
+    if (!res.ok) throw new Error(`HTTP ${res.status} ${(await res.text()).slice(0, 200)}`)
+    const { models = [] } = await res.json()
+    disponiveis = models
+      .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
+      .map((m) => m.name.replace(/^models\//, ''))
+      .filter((n) => /flash/i.test(n) && !/(image|tts|audio|live|embedding|thinking-exp)/i.test(n))
+  } catch (err) {
+    process.stderr.write(`IA: não consegui listar modelos (${err.message})\n`)
+  }
   const versao = (n) => parseFloat((n.match(/(\d+(\.\d+)?)/) || [0, 0])[1])
-  candidatos.sort((x, y) => {
-    const estX = /preview|exp/i.test(x) ? 1 : 0
-    const estY = /preview|exp/i.test(y) ? 1 : 0
-    return estX - estY || versao(y) - versao(x) || (/lite/i.test(x) ? 1 : 0) - (/lite/i.test(y) ? 1 : 0)
-  })
-  if (!candidatos.length) throw new Error('nenhum modelo Flash disponível para esta chave')
-  return candidatos[0]
+  const instavel = (n) => (/preview|exp/i.test(n) ? 1 : 0)
+  const ordenar = (lista) => [...lista].sort((x, y) => instavel(x) - instavel(y) || versao(y) - versao(x))
+
+  const principal = process.env.GEMINI_MODEL || ordenar(disponiveis.filter((n) => !/lite/i.test(n)))[0]
+  const reserva = process.env.GEMINI_MODEL_BACKUP
+    || ordenar(disponiveis.filter((n) => /lite/i.test(n) && n !== principal))[0]
+    || ordenar(disponiveis.filter((n) => n !== principal))[0]
+  return [principal, reserva].filter(Boolean)
 }
 
 /**
@@ -219,11 +236,11 @@ async function consultarIA(recorteJpeg) {
     'Responda SOMENTE com JSON: {"nivel_m": número ou null, "abaixo_de_zero": true/false, "visivel": true/false, "cena_correta": true/false}',
   ].join(' ')
 
-  let etapa = 'escolher modelo'
+  let etapa = 'escolher modelos'
   try {
-    const t0 = Date.now()
-    const modelo = await escolherModeloGemini(chave)
-    process.stderr.write(`IA: modelo ${modelo} (escolhido em ${Date.now() - t0} ms)\n`)
+    const modelos = await escolherModelosGemini(chave)
+    if (!modelos.length) throw new Error('nenhum modelo Flash disponível para esta chave')
+    process.stderr.write(`IA: principal=${modelos[0]} reserva=${modelos[1] ?? '(nenhuma)'}\n`)
 
     const corpo = JSON.stringify({
       contents: [{
@@ -235,25 +252,30 @@ async function consultarIA(recorteJpeg) {
       generationConfig: { temperature: 0, responseMimeType: 'application/json' },
     })
 
-    let res
-    for (let tentativa = 1; tentativa <= 2; tentativa++) {
-      etapa = `analisar imagem (tentativa ${tentativa})`
+    // Principal com até 120 s; se falhar, demorar demais, der erro 5xx ou 429, vai para a reserva (90 s)
+    let res = null
+    let modelo = null
+    for (const [i, m] of modelos.entries()) {
+      modelo = m
+      etapa = `analisar imagem com ${m}`
       const t1 = Date.now()
       try {
-        res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
+        res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
           method: 'POST',
           headers: { 'x-goog-api-key': chave, 'Content-Type': 'application/json' },
           body: corpo,
-          signal: AbortSignal.timeout(120_000),
+          signal: AbortSignal.timeout(i === 0 ? 120_000 : 90_000),
         })
-        process.stderr.write(`IA: resposta em ${Date.now() - t1} ms (HTTP ${res.status})\n`)
-        if (res.status < 500) break
+        process.stderr.write(`IA: ${m} respondeu em ${Date.now() - t1} ms (HTTP ${res.status})\n`)
+        if (res.ok) break
+        if (res.status !== 429 && res.status < 500) break   // erro de chave/pedido: trocar de modelo não ajuda
       } catch (err) {
-        process.stderr.write(`IA: ${etapa} falhou após ${Date.now() - t1} ms: ${err.message}\n`)
-        if (tentativa === 2) throw err
+        process.stderr.write(`IA: ${m} falhou após ${Date.now() - t1} ms: ${err.message}\n`)
+        res = null
       }
-      await new Promise((r) => setTimeout(r, 5_000))
+      if (i < modelos.length - 1) process.stderr.write('IA: tentando o modelo reserva\n')
     }
+    if (!res) throw new Error('nenhum modelo respondeu')
     const bruto = await res.text()
     process.stderr.write(`IA (${modelo}) HTTP ${res.status}: ${bruto.slice(0, 500)}\n`)
     if (res.status === 429) {

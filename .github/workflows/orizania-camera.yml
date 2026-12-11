@@ -89,5 +89,6 @@ jobs:
           RULER_M_MAX: ${{ vars.RULER_M_MAX }}
           RULER_M_MIN: ${{ vars.RULER_M_MIN }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+          GEMINI_MODEL_BACKUP: ${{ vars.GEMINI_MODEL_BACKUP }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           YOUTUBE_COOKIES_FILE: /tmp/yt-cookies.txt
