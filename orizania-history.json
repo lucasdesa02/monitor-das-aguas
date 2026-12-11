@@ -58,5 +58,10 @@
     "level_m": 0.52,
     "timestamp": "2026-12-10T22:31:42Z",
     "confidence": "high"
+  },
+  {
+    "level_m": 0.5,
+    "timestamp": "2026-12-11T00:12:03Z",
+    "confidence": "high"
   }
 ]
