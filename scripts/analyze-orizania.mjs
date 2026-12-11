@@ -16,8 +16,7 @@
  *   RULER_M_MAX / RULER_M_MIN  Padrão 3 / 0.
  *   GEMINI_API_KEY (secret)  Chave gratuita do Google AI Studio. Sem ela, roda só o algoritmo.
  *   GEMINI_MODEL         (opcional) Força o modelo principal; senão usa o Flash estável mais recente.
- *   GEMINI_MODEL_BACKUP  (opcional) Força o modelo reserva; senão usa o Flash-Lite mais recente (mais rápido, usado
- *              quando o principal demora demais, falha ou bate no limite gratuito).
+ *   GEMINI_MODEL_BACKUP  (opcional) Força o modelo reserva; senão usa o Flash-Lite mais recente.
  *   YOUTUBE_COOKIES (secret)  Cookies de uma conta Google (de preferência secundária) para captura ao vivo.
  */
 
@@ -86,48 +85,69 @@ async function getLiveVideoId() {
 }
 
 /**
- * Captura um frame real da live via yt-dlp + ffmpeg (qualidade FullHD).
- * Retorna Buffer com os bytes JPEG, ou null se yt-dlp/ffmpeg não disponível.
+ * Captura um frame real da live via yt-dlp + ffmpeg.
+ * O YouTube entrega formatos diferentes para cada "cliente" (web, tv, safari, celular)
+ * e muda isso com frequência. Por isso tentamos vários, em ordem, até um devolver vídeo.
+ * Retorna Buffer JPEG ou null.
  */
+const CLIENTES_YOUTUBE = [
+  null,          // padrão do yt-dlp
+  'tv',
+  'web_safari',  // costuma entregar HLS em lives
+  'mweb',
+  'web_embedded',
+]
+
 async function captureFrameViaYtDlp(videoId) {
-  try {
-    process.stderr.write(`Capturando frame 1080p via yt-dlp (ID=${videoId})...\n`)
-    const ytdlpArgs = [
-      '-f', 'bestvideo[height=1080][ext=mp4]/bestvideo[height>=720][ext=mp4]/bestvideo',
-      '--no-playlist',
-      '--get-url',
-    ]
-    const cookiesFile = process.env.YOUTUBE_COOKIES_FILE
-    let usandoCookies = false
-    if (cookiesFile) {
-      try { await fs.access(cookiesFile); ytdlpArgs.unshift('--cookies', cookiesFile); usandoCookies = true } catch {}
-    }
-    process.stderr.write(usandoCookies
-      ? 'yt-dlp: usando cookies do secret YOUTUBE_COOKIES\n'
-      : 'yt-dlp: SEM cookies (secret YOUTUBE_COOKIES vazio) — o YouTube deve bloquear\n')
-    captureFrameViaYtDlp.usandoCookies = usandoCookies
-    ytdlpArgs.push(`https://www.youtube.com/watch?v=${videoId}`)
-    const { stdout } = await execFileAsync('yt-dlp', ytdlpArgs, { timeout: 30_000 })
-
-    const streamUrl = stdout.trim().split('\n')[0]
-    if (!streamUrl || !streamUrl.startsWith('http')) throw new Error('URL de stream inválida')
-
-    await execFileAsync('ffmpeg', [
-      '-y', '-i', streamUrl,
-      '-vframes', '1', '-q:v', '1',
-      FRAME_PATH,
-    ], { timeout: 60_000 })
-
-    const buffer = await fs.readFile(FRAME_PATH)
-    process.stderr.write(`Frame capturado: ${buffer.length} bytes\n`)
-    return buffer
-  } catch (err) {
-    process.stderr.write(`yt-dlp/ffmpeg: ${err.message}\n`)
-    if (captureFrameViaYtDlp.usandoCookies && /not a bot|Sign in|cookies/i.test(err.message)) {
-      process.stderr.write('⚠ COOKIES RECUSADOS OU EXPIRADOS: exporte de novo (janela anônima) e atualize o secret YOUTUBE_COOKIES\n')
-    }
-    return null
+  const cookiesFile = process.env.YOUTUBE_COOKIES_FILE
+  let usandoCookies = false
+  if (cookiesFile) {
+    try { await fs.access(cookiesFile); usandoCookies = true } catch {}
   }
+  process.stderr.write(usandoCookies
+    ? 'yt-dlp: usando cookies do secret YOUTUBE_COOKIES\n'
+    : 'yt-dlp: SEM cookies (secret YOUTUBE_COOKIES vazio) — o YouTube deve bloquear\n')
+
+  for (const cliente of CLIENTES_YOUTUBE) {
+    const nome = cliente ?? 'padrão'
+    const args = [
+      // aceita qualquer formato de vídeo até 1080p, inclusive HLS (m3u8), que é o comum em lives
+      '-f', 'bv*[height<=1080][height>=720]/bv*[height<=1080]/b',
+      '--no-playlist', '--no-warnings', '--get-url',
+    ]
+    if (usandoCookies) args.unshift('--cookies', cookiesFile)
+    if (cliente) args.push('--extractor-args', `youtube:player_client=${cliente}`)
+    args.push(`https://www.youtube.com/watch?v=${videoId}`)
+
+    let streamUrl
+    try {
+      const { stdout } = await execFileAsync('yt-dlp', args, { timeout: 45_000 })
+      streamUrl = stdout.trim().split('\n')[0]
+      if (!streamUrl?.startsWith('http')) throw new Error('URL de stream inválida')
+    } catch (err) {
+      const erro = (err.stderr || err.message || '').split('\n').filter((l) => /ERROR/.test(l)).join(' ') || err.message
+      process.stderr.write(`yt-dlp [cliente ${nome}]: ${erro.slice(0, 300)}\n`)
+      if (/not a bot|Sign in to confirm/i.test(erro)) {
+        process.stderr.write(usandoCookies
+          ? '⚠ COOKIES RECUSADOS OU EXPIRADOS: exporte de novo (janela anônima) e atualize o secret YOUTUBE_COOKIES\n'
+          : '⚠ YouTube pediu login: configure o secret YOUTUBE_COOKIES\n')
+        return null   // trocar de cliente não resolve bloqueio de login
+      }
+      continue
+    }
+
+    try {
+      await execFileAsync('ffmpeg', ['-y', '-loglevel', 'error', '-i', streamUrl, '-vframes', '1', '-q:v', '1', FRAME_PATH], { timeout: 60_000 })
+      const buffer = await fs.readFile(FRAME_PATH)
+      const meta = await sharp(buffer).metadata()
+      process.stderr.write(`Frame AO VIVO capturado (cliente ${nome}): ${meta.width}×${meta.height}, ${buffer.length} bytes\n`)
+      return buffer
+    } catch (err) {
+      process.stderr.write(`ffmpeg [cliente ${nome}]: ${(err.stderr || err.message).slice(0, 300)}\n`)
+    }
+  }
+  process.stderr.write('yt-dlp: nenhum cliente do YouTube entregou vídeo\n')
+  return null
 }
 
 // Calibração — confirmada com a Defesa Civil: cada número é 1 m, zero na base da régua

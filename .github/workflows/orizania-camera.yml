@@ -42,13 +42,14 @@ jobs:
         with:
           deno-version: v2.x
 
-      - name: Instalar yt-dlp
+      - name: Instalar yt-dlp (nightly — recebe correções para mudanças do YouTube antes da versão estável)
         run: |
-          if curl -fL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp \
+          if curl -fL https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/latest/download/yt-dlp \
               -o /usr/local/bin/yt-dlp 2>/dev/null; then
             chmod a+rx /usr/local/bin/yt-dlp
           else
-            pip3 install -q yt-dlp
+            echo "nightly indisponível — instalando a versão estável via pip"
+            pip3 install -q -U yt-dlp
           fi
           yt-dlp --version
 
