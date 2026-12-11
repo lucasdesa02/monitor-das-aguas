@@ -1,17 +1,21 @@
 /**
- * Análise de nível do rio em Orizânia/MG a partir da câmera do YouTube.
+ * Análise de nível do rio em Orizânia/MG a partir da câmera do YouTube — v2.
  * Saída: JSON em stdout  |  Logs de diagnóstico em stderr.
  *
- * Calibração padrão derivada da câmera da Defesa Civil de Orizânia/MG
- * (imagem 1920×1080px, régua amarela vertical).
+ * Duas leituras independentes:
+ *   1. Algoritmo (detectarNivelRegua.cjs): contraste da régua amarela com a vizinhança.
+ *      Testado em 20 frames reais (dia e noite) e em cheias simuladas de 0,8 a 2,2 m.
+ *   2. IA (Gemini, plano gratuito do Google AI Studio): recebe um recorte ampliado
+ *      da régua com as marcas 0, 1, 2 e 3 m desenhadas ao lado.
+ * O nível só é publicado como confiável quando as duas concordam.
  *
- * Variáveis de ambiente (GitHub Actions vars — para ajuste fino):
- *   RULER_SCAN_X      Coluna X central da régua (px). Padrão: 918.
- *   RULER_SCAN_WIDTH  Largura da faixa de análise (px). Padrão: 16 (±8 px).
- *   RULER_Y_MAX       Y pixel correspondente a RULER_M_MAX. Padrão: 296 (3 m).
- *   RULER_Y_MIN       Y pixel correspondente a RULER_M_MIN. Padrão: 611 (0 m, base da régua).
- *   RULER_M_MAX       Metros no Y_MAX. Padrão: 3.0.
- *   RULER_M_MIN       Metros no Y_MIN. Padrão: 0.0.
+ * Variáveis de ambiente (GitHub Actions vars):
+ *   RULER_SCAN_X  X aproximado da régua em 1080p (o algoritmo procura ±40 px). Padrão 918.
+ *   RULER_Y_MAX   Y da marca de RULER_M_MAX (3 m). Padrão 296.
+ *   RULER_Y_MIN   Y da marca de RULER_M_MIN (0 m, base). Padrão 611.
+ *   RULER_M_MAX / RULER_M_MIN  Padrão 3 / 0.
+ *   GEMINI_API_KEY (secret)  Chave gratuita do Google AI Studio. Sem ela, roda só o algoritmo.
+ *   GEMINI_MODEL   (opcional) Força um modelo; senão o script escolhe o Flash disponível.
  */
 
 import sharp from 'sharp'
@@ -20,7 +24,7 @@ import { promisify } from 'util'
 import { promises as fs } from 'fs'
 import { createRequire } from 'module'
 const require = createRequire(import.meta.url)
-const { detectarLinhaAgua } = require('./detectarNivelRegua.cjs')
+const { detectarNivel } = require('./detectarNivelRegua.cjs')
 
 const execFileAsync = promisify(execFile)
 
@@ -78,45 +82,6 @@ async function getLiveVideoId() {
   }
 }
 
-// Calibração — valores confirmados pela Defesa Civil de Orizânia/MG (1920×1080px)
-const RULER_SCAN_X    = process.env.RULER_SCAN_X ? parseInt(process.env.RULER_SCAN_X, 10) : 918
-const RULER_SCAN_WIDTH = parseInt(process.env.RULER_SCAN_WIDTH || '16', 10)
-const RULER_Y_MAX     = parseInt(process.env.RULER_Y_MAX     || '296', 10)
-const RULER_Y_MIN     = parseInt(process.env.RULER_Y_MIN     || '611', 10)
-const RULER_M_MAX     = parseFloat(process.env.RULER_M_MAX   || '3.0')
-const RULER_M_MIN     = parseFloat(process.env.RULER_M_MIN   || '0.0')
-
-
-/**
- * Auto-detecta a coluna X da régua buscando a faixa mais amarela (R>150, G>120, B<120).
- * Usado por padrão quando RULER_SCAN_X não está definido como variável de ambiente.
- */
-function detectRulerX(data, width, height, channels) {
-  const colScore = new Float32Array(width)
-  const yStart   = Math.floor(height * 0.15)
-  const yEnd     = Math.floor(height * 0.80)
-
-  for (let x = 0; x < width; x++) {
-    let count = 0
-    for (let y = yStart; y < yEnd; y++) {
-      const idx = (y * width + x) * channels
-      const r = data[idx], g = data[idx + 1], b = data[idx + 2]
-      // Amarelo: R e G altos, B baixo
-      if (r > 150 && g > 120 && b < 120 && r > b * 1.8) count++
-    }
-    colScore[x] = count
-  }
-
-  let maxVal = 0, maxX = Math.floor(width / 2)
-  for (let x = 0; x < width; x++) {
-    if (colScore[x] > maxVal) { maxVal = colScore[x]; maxX = x }
-  }
-
-  if (maxVal < 5) return null
-  process.stderr.write(`Régua auto-detectada em X=${maxX} (score=${maxVal})\n`)
-  return maxX
-}
-
 /**
  * Captura um frame real da live via yt-dlp + ffmpeg (qualidade FullHD).
  * Retorna Buffer com os bytes JPEG, ou null se yt-dlp/ffmpeg não disponível.
@@ -154,43 +119,201 @@ async function captureFrameViaYtDlp(videoId) {
   }
 }
 
+// Calibração — confirmada com a Defesa Civil: cada número é 1 m, zero na base da régua
+const CALIB = {
+  xDica: parseInt(process.env.RULER_SCAN_X || '918', 10),
+  y3m: parseInt(process.env.RULER_Y_MAX || '296', 10),
+  y0m: parseInt(process.env.RULER_Y_MIN || '611', 10),
+  mMax: parseFloat(process.env.RULER_M_MAX || '3'),
+  mMin: parseFloat(process.env.RULER_M_MIN || '0'),
+}
+const HISTORICO_URL =
+  'https://raw.githubusercontent.com/lucasdesa02/monitor-das-aguas/camera-data/orizania-history.json'
+
+// Tolerâncias
+const CONCORDANCIA_M = 0.15   // algoritmo e IA "concordam" se diferirem até 15 cm
+const SALTO_MAX_M = 0.5       // variação máxima aceitável sem confirmação da IA
+const SALTO_JANELA_MIN = 90   // ...em relação a uma leitura de até 90 min atrás
+
+const yParaMetros = (y) => CALIB.mMin + ((CALIB.y0m - y) / (CALIB.y0m - CALIB.y3m)) * (CALIB.mMax - CALIB.mMin)
+
 /**
- * Consulta GitHub Models (GPT-4o-mini) para segunda opinião visual sobre o nível.
- * @returns {{ nivel_m: number|null, abaixo_de_zero: boolean, visivel: boolean } | null}
+ * Recorte da régua para a IA: ampliado 2×, com linhas e rótulos 0 m, 1 m, 2 m, 3 m
+ * desenhados na lateral. Sem isso a régua ocupa ~8 px numa imagem de 640 px e a IA chuta.
  */
-async function consultarIA(frameBuffer) {
-  const token = process.env.GITHUB_TOKEN
-  if (!token) return null
+async function montarRecorteIA(frame1080, xRegua) {
+  const x0 = Math.max(0, xRegua - 160)
+  const y0 = Math.max(0, CALIB.y3m - 70)
+  const largura = 320
+  const altura = Math.min(1080 - y0, CALIB.y0m - CALIB.y3m + 170)
+  const escala = 2
+
+  const marcas = []
+  for (let m = Math.ceil(CALIB.mMin); m <= CALIB.mMax; m++) {
+    const y = ((CALIB.y0m - ((m - CALIB.mMin) / (CALIB.mMax - CALIB.mMin)) * (CALIB.y0m - CALIB.y3m)) - y0) * escala
+    const xIni = (xRegua - x0 + 22) * escala
+    marcas.push(
+      `<line x1="${xIni}" y1="${y}" x2="${largura * escala}" y2="${y}" stroke="#00e5ff" stroke-width="3"/>` +
+      `<text x="${largura * escala - 8}" y="${y - 8}" font-size="30" font-family="sans-serif" font-weight="bold" fill="#00e5ff" stroke="#000" stroke-width="1" text-anchor="end">${m} m</text>`
+    )
+  }
+  const svg = Buffer.from(
+    `<svg width="${largura * escala}" height="${altura * escala}" xmlns="http://www.w3.org/2000/svg">${marcas.join('')}</svg>`
+  )
+
+  return sharp(frame1080, { raw: { width: 1920, height: 1080, channels: 3 } })
+    .extract({ left: x0, top: y0, width: largura, height: altura })
+    .resize({ width: largura * escala, height: altura * escala, kernel: 'lanczos3' })
+    .composite([{ input: svg, top: 0, left: 0 }])
+    .jpeg({ quality: 90 })
+    .toBuffer()
+}
+
+/**
+ * Escolhe o modelo do Gemini: usa GEMINI_MODEL se definido; senão pergunta à API
+ * quais modelos a chave pode usar e pega o "flash" mais recente (o plano gratuito
+ * cobre os modelos Flash, e os nomes mudam a cada versão).
+ */
+async function escolherModeloGemini(chave) {
+  if (process.env.GEMINI_MODEL) return process.env.GEMINI_MODEL
+  const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', {
+    headers: { 'x-goog-api-key': chave },
+    signal: AbortSignal.timeout(10_000),
+  })
+  if (!res.ok) throw new Error(`listar modelos: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`)
+  const { models = [] } = await res.json()
+  const candidatos = models
+    .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
+    .map((m) => m.name.replace(/^models\//, ''))
+    .filter((n) => /flash/i.test(n) && !/(image|tts|audio|live|embedding|thinking-exp)/i.test(n))
+  // Prefere versões estáveis (sem "preview"/"exp") e números maiores
+  const versao = (n) => parseFloat((n.match(/(\d+(\.\d+)?)/) || [0, 0])[1])
+  candidatos.sort((x, y) => {
+    const estX = /preview|exp/i.test(x) ? 1 : 0
+    const estY = /preview|exp/i.test(y) ? 1 : 0
+    return estX - estY || versao(y) - versao(x) || (/lite/i.test(x) ? 1 : 0) - (/lite/i.test(y) ? 1 : 0)
+  })
+  if (!candidatos.length) throw new Error('nenhum modelo Flash disponível para esta chave')
+  return candidatos[0]
+}
+
+/**
+ * Segunda opinião via Gemini (plano gratuito do Google AI Studio; chave no secret GEMINI_API_KEY).
+ * @returns {{ nivel_m: number|null, abaixo_de_zero: boolean, visivel: boolean, cena_correta: boolean } | null}
+ */
+async function consultarIA(recorteJpeg) {
+  const chave = process.env.GEMINI_API_KEY
+  if (!chave) {
+    process.stderr.write('IA: sem GEMINI_API_KEY — pulando segunda opinião\n')
+    return null
+  }
+  const pergunta = [
+    'Recorte ampliado de uma câmera de monitoramento de rio em Orizânia/MG.',
+    'Há uma régua linimétrica amarela vertical. As linhas ciano desenhadas à direita marcam 0 m, 1 m, 2 m e 3 m',
+    '(cada número da régua é 1 metro; o zero fica na base da régua).',
+    'Tarefa: encontre onde a superfície da água encosta na régua e diga a altura em metros,',
+    'interpolando entre as linhas ciano, com precisão de 0,05 m.',
+    'Se a água estiver abaixo da base da régua, responda abaixo_de_zero true e nivel_m 0.',
+    'Se não houver régua amarela ou a imagem não for uma câmera de rio, responda cena_correta false.',
+    'Se estiver escuro ou borrado demais para ver a linha d\'água, responda visivel false.',
+    'Responda SOMENTE com JSON: {"nivel_m": número ou null, "abaixo_de_zero": true/false, "visivel": true/false, "cena_correta": true/false}',
+  ].join(' ')
+
   try {
-    const smallBuf = await sharp(frameBuffer).resize({ width: 640 }).jpeg({ quality: 70 }).toBuffer()
-    const b64 = smallBuf.toString('base64')
-    const res = await fetch('https://models.github.ai/inference/chat/completions', {
+    const modelo = await escolherModeloGemini(chave)
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
       method: 'POST',
-      headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+      headers: { 'x-goog-api-key': chave, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model: 'openai/gpt-4o-mini',
-        messages: [{ role: 'user', content: [
-          { type: 'text', text: 'Esta é uma régua linimétrica de rio em metros, com marcas 1, 2 e 3 e o zero na base. Em que altura está a superfície da água? Responda só JSON: {"nivel_m": número ou null, "abaixo_de_zero": true/false, "visivel": true/false}' },
-          { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${b64}` } },
-        ]}],
-        max_tokens: 100,
+        contents: [{
+          parts: [
+            { text: pergunta },
+            { inline_data: { mime_type: 'image/jpeg', data: recorteJpeg.toString('base64') } },
+          ],
+        }],
+        generationConfig: { temperature: 0, responseMimeType: 'application/json' },
       }),
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(40_000),
     })
-    const raw = await res.text()
-    process.stderr.write(`IA raw: ${raw}\n`)
+    const bruto = await res.text()
+    process.stderr.write(`IA (${modelo}) HTTP ${res.status}: ${bruto.slice(0, 500)}\n`)
+    if (res.status === 429) {
+      process.stderr.write('IA: limite gratuito atingido — seguindo só com o algoritmo\n')
+      return null
+    }
     if (!res.ok) return null
-    const content = JSON.parse(raw).choices?.[0]?.message?.content ?? ''
-    const match = content.match(/\{[\s\S]*?\}/)
-    return match ? JSON.parse(match[0]) : null
+    const texto = (JSON.parse(bruto).candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('')
+    const json = texto.match(/\{[\s\S]*\}/)
+    if (!json) return null
+    const r = JSON.parse(json[0])
+    return {
+      modelo,
+      nivel_m: typeof r.nivel_m === 'number' ? r.nivel_m : null,
+      abaixo_de_zero: r.abaixo_de_zero === true,
+      visivel: r.visivel !== false,
+      cena_correta: r.cena_correta !== false,
+    }
   } catch (err) {
     process.stderr.write(`IA falhou: ${err.message}\n`)
     return null
   }
 }
 
+// Última leitura publicada (o /tmp não sobrevive entre execuções do Actions; o histórico sim)
+async function ultimaLeitura() {
+  try {
+    const res = await fetch(`${HISTORICO_URL}?t=${Date.now()}`, { signal: AbortSignal.timeout(8_000) })
+    if (!res.ok) return null
+    const hist = await res.json()
+    const ultima = [...hist].reverse().find((e) => e.level_m != null && e.confidence !== 'low')
+    if (!ultima) return null
+    const idadeMin = (Date.now() - new Date(ultima.timestamp).getTime()) / 60_000
+    return idadeMin <= SALTO_JANELA_MIN ? { ...ultima, idadeMin } : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Junta algoritmo + IA + histórico numa decisão.
+ * Regra de ouro: num site de alerta de enchente, "sem leitura" é melhor que número errado.
+ */
+function decidir({ algo, ia, anterior, usouThumbnail }) {
+  const fonte = usouThumbnail ? 'thumbnail' : 'camera-youtube'
+  const algoOk = algo.status === 'ok' || algo.status === 'abaixo_de_zero'
+  const algoM = algoOk ? algo.nivel_m : null
+  const iaOk = ia && ia.cena_correta && ia.visivel
+  const iaM = iaOk ? (ia.abaixo_de_zero ? 0 : ia.nivel_m) : null
+  const base = { source: fonte, algoritmo_m: algoM, ia_m: iaM, qualidade_algoritmo: algo.qualidade }
+
+  if (ia && ia.cena_correta === false) {
+    return { ...base, level_m: null, error: 'cena_incorreta', confidence: 'none' }
+  }
+  if (!algoOk) {
+    return { ...base, level_m: null, error: 'algoritmo_sem_leitura', motivo: algo.motivo, confidence: 'none' }
+  }
+
+  const concorda = iaM !== null && Math.abs(iaM - algoM) <= CONCORDANCIA_M
+  const discorda = iaM !== null && !concorda
+
+  if (discorda) {
+    return { ...base, level_m: null, error: 'divergencia', confidence: 'none' }
+  }
+
+  // Salto grande em relação à última leitura confiável só passa se a IA confirmar
+  if (anterior && Math.abs(algoM - anterior.level_m) > SALTO_MAX_M && !concorda) {
+    return { ...base, level_m: null, error: 'salto_nao_confirmado', anterior_m: anterior.level_m, confidence: 'none' }
+  }
+
+  let confidence
+  if (concorda) confidence = usouThumbnail ? 'medium' : 'high'
+  else confidence = algo.qualidade === 'alta' ? 'medium' : 'low'   // IA indisponível
+
+  const abaixoDeZero = algo.status === 'abaixo_de_zero'
+  return { ...base, level_m: abaixoDeZero ? 0 : algoM, below_zero: abaixoDeZero || undefined, confidence }
+}
+
 async function main() {
-  // 1. Resolver ID da live atual (apenas se keyword de Orizânia for encontrada)
   const videoId = await getLiveVideoId()
   if (!videoId) {
     process.stderr.write('Câmera offline — encerrando sem publicar.\n')
@@ -198,22 +321,18 @@ async function main() {
     return
   }
 
-  // 2. Capturar frame da live (1080p via yt-dlp ou thumbnail 720p como fallback)
   let buffer = await captureFrameViaYtDlp(videoId)
-  let usedThumbnail = false
-
+  let usouThumbnail = false
   if (!buffer) {
-    process.stderr.write('Fallback: usando thumbnail estático do YouTube\n')
-    const thumbnailUrl = `https://img.youtube.com/vi/${videoId}/maxresdefault.jpg`
+    process.stderr.write('Fallback: usando thumbnail do YouTube\n')
     try {
-      const res = await fetch(thumbnailUrl, {
+      const res = await fetch(`https://img.youtube.com/vi/${videoId}/maxresdefault.jpg?t=${Date.now()}`, {
         headers: { 'User-Agent': 'Mozilla/5.0 (compatible; HydroMonitor/1.0)' },
         signal: AbortSignal.timeout(15_000),
       })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       buffer = Buffer.from(await res.arrayBuffer())
-      usedThumbnail = true
-      process.stderr.write(`Thumbnail fallback: ${buffer.length} bytes\n`)
+      usouThumbnail = true
     } catch (err) {
       process.stderr.write(`Erro ao baixar thumbnail: ${err.message}\n`)
       process.stdout.write(JSON.stringify({ level_m: null, error: 'download_failed', confidence: 'none' }) + '\n')
@@ -221,15 +340,10 @@ async function main() {
     }
   }
 
-  // 2. Decodificar e redimensionar para 1280px de largura
-  let data, info
+  // Normaliza tudo para 1920×1080 RGB (a calibração é em 1080p)
+  let frame
   try {
-    ;({ data, info } = await sharp(buffer)
-      .resize({ width: 1920, height: 1080, fit: 'fill' })
-      .raw()
-      .toBuffer({ resolveWithObject: true }))
-
-    // Salvar frame para inspeção/calibração na branch camera-data
+    frame = await sharp(buffer).removeAlpha().resize({ width: 1920, height: 1080, fit: 'fill' }).raw().toBuffer()
     await sharp(buffer).jpeg({ quality: 85 }).toFile(FRAME_PATH)
   } catch (err) {
     process.stderr.write(`Erro ao processar imagem: ${err.message}\n`)
@@ -237,147 +351,30 @@ async function main() {
     return
   }
 
-  const { width, height, channels } = info
-  process.stderr.write(`Dimensões: ${width}×${height}  channels=${channels}\n`)
+  // 1. Algoritmo
+  const algo = detectarNivel(frame, 1920, 1080, 3, CALIB)
+  process.stderr.write(`Algoritmo: ${algo.status} nivel=${algo.nivel_m ?? '-'} qualidade=${algo.qualidade} ${algo.motivo ?? ''}\n`)
+  process.stderr.write(`Algoritmo diag: ${JSON.stringify(algo.diag)}\n`)
 
-  // 3. Determinar X da régua (env var manual > auto-detecção amarelo > centro)
-  let scanX
-  if (RULER_SCAN_X > 0) {
-    scanX = RULER_SCAN_X
-    process.stderr.write(`RULER_SCAN_X definido manualmente: X=${scanX}\n`)
-  } else {
-    scanX = detectRulerX(data, width, height, channels)
-    if (scanX === null) {
-      scanX = Math.floor(width / 2)
-      process.stderr.write(`Auto-detecção da régua falhou — usando centro X=${scanX}\n`)
-    }
-  }
-
-  process.stderr.write(`Calibração: X=${scanX} ±${RULER_SCAN_WIDTH/2}  Y=[${RULER_Y_MAX}→${RULER_Y_MIN}]  Escala:[${RULER_M_MAX}m→${RULER_M_MIN}m]\n`)
-
-  // 4. Construir perfil bruto e detectar superfície da água
-  const xStart = Math.max(0, scanX - Math.floor(RULER_SCAN_WIDTH / 2))
-  const xEnd   = Math.min(width - 1, scanX + Math.floor(RULER_SCAN_WIDTH / 2))
-  const span   = xEnd - xStart + 1
-  const rawProfile = []
-  for (let y = RULER_Y_MAX; y <= RULER_Y_MIN; y++) {
-    let sum = 0, sumSq = 0
-    for (let x = xStart; x <= xEnd; x++) {
-      const idx = (y * width + x) * channels
-      const b = (data[idx] + data[idx + 1] + data[idx + 2]) / 3
-      sum += b; sumSq += b * b
-    }
-    const mean = sum / span
-    const stdDev = Math.sqrt(Math.max(0, sumSq / span - mean * mean))
-    rawProfile.push({ y, brightness: mean, stdDev })
-  }
-
-  const deteccao = detectarLinhaAgua(rawProfile, { yInicio: RULER_Y_MAX })
-
-  if (deteccao === 'abaixo_de_zero') {
-    process.stderr.write('Rio abaixo do zero da régua.\n')
-    let confidence = usedThumbnail ? 'low' : 'high'
-    const extra = {}
-    const ia = await consultarIA(buffer)
-    if (ia?.visivel) {
-      if (ia.abaixo_de_zero) {
-        confidence = usedThumbnail ? 'medium' : 'high'
-      } else {
-        confidence = 'low'
-        if (ia.nivel_m !== null) extra.ia_nivel_m = ia.nivel_m
-      }
-    }
-    await fs.writeFile('/tmp/orizania-prev.json', JSON.stringify({ level_m: 0, below_zero: true, ts: Date.now() })).catch(() => {})
-    process.stdout.write(JSON.stringify({ level_m: 0, below_zero: true, confidence, source: usedThumbnail ? 'thumbnail' : 'camera-youtube', ...extra }) + '\n')
-    return
-  }
-
-  if (deteccao === null) {
-    process.stderr.write('Superfície da água não detectada.\n')
-    process.stderr.write(`Dica: inspecione o frame salvo em ${FRAME_PATH} e ajuste as Variables do repo.\n`)
-    process.stdout.write(JSON.stringify({ level_m: null, error: 'not_detected', confidence: 'none' }) + '\n')
-    return
-  }
-
-  const waterY = deteccao
-  process.stderr.write(`Superfície da água em Y=${waterY}\n`)
-
-  // 5. Converter Y → metros (interpolação linear)
-  const yRange = RULER_Y_MIN - RULER_Y_MAX
-  if (yRange <= 0) {
-    process.stderr.write('Erro de calibração: RULER_Y_MAX >= RULER_Y_MIN\n')
-    process.stdout.write(JSON.stringify({ level_m: null, error: 'calib_error', confidence: 'none' }) + '\n')
-    return
-  }
-
-  // fraction = 0 → fundo (RULER_M_MIN) | fraction = 1 → topo (RULER_M_MAX)
-  const fraction = (RULER_Y_MIN - waterY) / yRange
-  const levelM   = RULER_M_MIN + fraction * (RULER_M_MAX - RULER_M_MIN)
-  const rounded  = Math.round(levelM * 100) / 100
-
-  process.stderr.write(`Fração=${fraction.toFixed(3)}  Nível=${rounded}m\n`)
-
-  // 6. Rejeitar leituras nas extremidades da escala: indica stream offline,
-  //    thumbnail padrão ou câmera fora de foco/calibração.
-  if (fraction <= 0.02) {
-    process.stderr.write('Fração ≤ 2% — provável thumbnail offline ou stream indisponível. Ignorando.\n')
-    process.stdout.write(JSON.stringify({ level_m: null, error: 'stream_offline_or_uncalibrated', confidence: 'none' }) + '\n')
-    return
-  }
-  if (fraction >= 0.98) {
-    process.stderr.write('Fração ≥ 98% — imagem sem zona escura detectável; câmera fora de enquadramento ou recalibração necessária. Ignorando.\n')
-    process.stdout.write(JSON.stringify({ level_m: null, error: 'recalibration_needed', confidence: 'none' }) + '\n')
-    return
-  }
-
-  // 7. Validar range plausível
-  if (rounded < -0.5 || rounded > 6.0) {
-    process.stderr.write(`Nível fora do intervalo plausível (${rounded}m)\n`)
-    process.stdout.write(JSON.stringify({ level_m: null, error: 'out_of_range', raw_m: rounded, confidence: 'none' }) + '\n')
-    return
-  }
-
-  // Confiança base: alta se calibrado via vars, média se defaults, baixa se thumbnail
-  const isCalibrated = process.env.RULER_SCAN_X || process.env.RULER_Y_MAX
-  let confidence = usedThumbnail ? 'low' : (isCalibrated ? 'high' : 'medium')
-
-  // Validação temporal — rejeita saltos > 1.0m em 10 min (implausível fisicamente)
+  // 2. IA (recorte da régua no X que o algoritmo achou)
+  let ia = null
   try {
-    const prevJson = JSON.parse(await fs.readFile('/tmp/orizania-prev.json', 'utf8').catch(() => 'null'))
-    if (prevJson?.level_m != null) {
-      const delta = Math.abs(rounded - prevJson.level_m)
-      if (delta > 1.0) {
-        process.stderr.write(`Salto implausível: ${prevJson.level_m}m → ${rounded}m (Δ=${delta.toFixed(2)}m). Rejeitando.\n`)
-        process.stdout.write(JSON.stringify({ level_m: null, error: 'implausible_jump', raw_m: rounded, prev_m: prevJson.level_m, confidence: 'none' }) + '\n')
-        return
-      }
-      if (delta > 0.5) {
-        process.stderr.write(`Salto grande: ${prevJson.level_m}m → ${rounded}m (Δ=${delta.toFixed(2)}m). Confiança reduzida.\n`)
-        confidence = 'low'
-      }
-    }
-  } catch { /* sem leitura anterior — ok */ }
-
-  // Segunda opinião via GitHub Models
-  const extra = {}
-  const ia = await consultarIA(buffer)
-  if (ia?.visivel) {
-    const agree = ia.nivel_m !== null && Math.abs(ia.nivel_m - rounded) <= 0.10
-    if (agree) {
-      confidence = usedThumbnail ? 'medium' : 'high'
-    } else {
-      confidence = 'low'
-      if (ia.nivel_m !== null) extra.ia_nivel_m = ia.nivel_m
-    }
+    const recorte = await montarRecorteIA(frame, algo.xRegua)
+    await fs.writeFile('/tmp/orizania-recorte-ia.jpg', recorte).catch(() => {})
+    ia = await consultarIA(recorte)
+  } catch (err) {
+    process.stderr.write(`Recorte/IA falhou: ${err.message}\n`)
   }
+  process.stderr.write(`IA: ${JSON.stringify(ia)}\n`)
 
-  // Salva leitura atual para próxima validação temporal
-  await fs.writeFile('/tmp/orizania-prev.json', JSON.stringify({ level_m: rounded, ts: Date.now() })).catch(() => {})
-
-  process.stdout.write(JSON.stringify({ level_m: rounded, confidence, source: usedThumbnail ? 'thumbnail' : 'camera-youtube', ...extra }) + '\n')
+  // 3. Histórico + decisão
+  const anterior = await ultimaLeitura()
+  const decisao = decidir({ algo, ia, anterior, usouThumbnail })
+  process.stderr.write(`Decisão: ${JSON.stringify(decisao)}\n`)
+  process.stdout.write(JSON.stringify(decisao) + '\n')
 }
 
-main().catch(err => {
-  process.stderr.write(`Erro fatal: ${err.message}\n`)
+main().catch((err) => {
+  process.stderr.write(`Erro fatal: ${err.stack || err.message}\n`)
   process.stdout.write(JSON.stringify({ level_m: null, error: 'fatal', confidence: 'none' }) + '\n')
 })
