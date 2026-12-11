@@ -178,7 +178,7 @@ async function escolherModeloGemini(chave) {
   if (process.env.GEMINI_MODEL) return process.env.GEMINI_MODEL
   const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', {
     headers: { 'x-goog-api-key': chave },
-    signal: AbortSignal.timeout(10_000),
+    signal: AbortSignal.timeout(30_000),
   })
   if (!res.ok) throw new Error(`listar modelos: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`)
   const { models = [] } = await res.json()
@@ -219,22 +219,41 @@ async function consultarIA(recorteJpeg) {
     'Responda SOMENTE com JSON: {"nivel_m": número ou null, "abaixo_de_zero": true/false, "visivel": true/false, "cena_correta": true/false}',
   ].join(' ')
 
+  let etapa = 'escolher modelo'
   try {
+    const t0 = Date.now()
     const modelo = await escolherModeloGemini(chave)
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
-      method: 'POST',
-      headers: { 'x-goog-api-key': chave, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{
-          parts: [
-            { text: pergunta },
-            { inline_data: { mime_type: 'image/jpeg', data: recorteJpeg.toString('base64') } },
-          ],
-        }],
-        generationConfig: { temperature: 0, responseMimeType: 'application/json' },
-      }),
-      signal: AbortSignal.timeout(40_000),
+    process.stderr.write(`IA: modelo ${modelo} (escolhido em ${Date.now() - t0} ms)\n`)
+
+    const corpo = JSON.stringify({
+      contents: [{
+        parts: [
+          { text: pergunta },
+          { inline_data: { mime_type: 'image/jpeg', data: recorteJpeg.toString('base64') } },
+        ],
+      }],
+      generationConfig: { temperature: 0, responseMimeType: 'application/json' },
     })
+
+    let res
+    for (let tentativa = 1; tentativa <= 2; tentativa++) {
+      etapa = `analisar imagem (tentativa ${tentativa})`
+      const t1 = Date.now()
+      try {
+        res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
+          method: 'POST',
+          headers: { 'x-goog-api-key': chave, 'Content-Type': 'application/json' },
+          body: corpo,
+          signal: AbortSignal.timeout(120_000),
+        })
+        process.stderr.write(`IA: resposta em ${Date.now() - t1} ms (HTTP ${res.status})\n`)
+        if (res.status < 500) break
+      } catch (err) {
+        process.stderr.write(`IA: ${etapa} falhou após ${Date.now() - t1} ms: ${err.message}\n`)
+        if (tentativa === 2) throw err
+      }
+      await new Promise((r) => setTimeout(r, 5_000))
+    }
     const bruto = await res.text()
     process.stderr.write(`IA (${modelo}) HTTP ${res.status}: ${bruto.slice(0, 500)}\n`)
     if (res.status === 429) {
@@ -254,7 +273,7 @@ async function consultarIA(recorteJpeg) {
       cena_correta: r.cena_correta !== false,
     }
   } catch (err) {
-    process.stderr.write(`IA falhou: ${err.message}\n`)
+    process.stderr.write(`IA falhou na etapa "${etapa}": ${err.message}\n`)
     return null
   }
 }
