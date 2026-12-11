@@ -1,7 +1,10 @@
 {
-  "level_m": 2.66,
-  "confidence": "low",
   "source": "thumbnail",
-  "timestamp": "2026-12-11T15:24:30Z",
-  "last_checked": "2026-12-11T15:24:30Z"
+  "algoritmo_m": 0.04,
+  "ia_m": null,
+  "qualidade_algoritmo": "alta",
+  "level_m": 0.04,
+  "confidence": "medium",
+  "timestamp": "2026-12-11T18:38:53Z",
+  "last_checked": "2026-12-11T18:38:53Z"
 }
