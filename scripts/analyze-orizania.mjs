@@ -91,11 +91,11 @@ async function getLiveVideoId() {
  * Retorna Buffer JPEG ou null.
  */
 const CLIENTES_YOUTUBE = [
-  null,          // padrão do yt-dlp
+  'mweb',          // em 11/12/2026 foi o que entregou a live com cookies
+  'web_embedded',  // idem
+  null,            // padrão do yt-dlp
+  'web_safari',
   'tv',
-  'web_safari',  // costuma entregar HLS em lives
-  'mweb',
-  'web_embedded',
 ]
 
 async function captureFrameViaYtDlp(videoId) {

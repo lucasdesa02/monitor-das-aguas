@@ -42,6 +42,14 @@ jobs:
         with:
           deno-version: v2.x
 
+      - name: Instalar ffmpeg (tira o frame do vídeo ao vivo; não vem mais no Ubuntu 26.04 do GitHub)
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ffmpeg
+          fi
+          ffmpeg -version | head -1
+
       - name: Instalar yt-dlp (nightly — recebe correções para mudanças do YouTube antes da versão estável)
         run: |
           if curl -fL https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/latest/download/yt-dlp \
