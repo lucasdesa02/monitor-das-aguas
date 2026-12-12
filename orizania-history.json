@@ -414,5 +414,13 @@
     "timestamp": "2026-12-12T09:34:23Z",
     "algoritmo_m": 0.06,
     "ia_m": 0.1
+  },
+  {
+    "level_m": 0.06,
+    "below_zero": null,
+    "confidence": "medium",
+    "timestamp": "2026-12-12T09:44:17Z",
+    "algoritmo_m": 0.06,
+    "ia_m": 0
   }
 ]
