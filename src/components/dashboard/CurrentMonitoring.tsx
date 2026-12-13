@@ -308,6 +308,8 @@ export function CurrentMonitoring() {
   const invalid = !Number.isFinite(start) || !Number.isFinite(end) || start >= end || end > now || end - start > 7 * 86400000;
   const stationSeriesRows = invalid ? [] : publicWindow(combinedReadings[selectedSlug] || [], start, end);
   const chartData = withGaps(stationSeriesRows, null);
+  // Recharts com 1 ponto gera artefato (domain min=max → ponto centralizado + animação "bolinha andando")
+  const hasChartData = stationSeriesRows.filter(r => r.value !== null && Number.isFinite(r.value)).length >= 2;
 
   const formatTickTime = (t: number) =>
     new Date(t).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -985,7 +987,7 @@ export function CurrentMonitoring() {
           <div className="p-6 text-center text-sm text-amber-800 bg-amber-50 rounded-xl border border-amber-200">
             Selecione um intervalo válido no passado de no máximo 7 dias.
           </div>
-        ) : !stationSeriesRows.length ? (
+        ) : !hasChartData ? (
           <div className="rounded-xl bg-slate-50 border border-dashed border-slate-300 p-10 text-center space-y-2">
             <Clock className="w-8 h-8 text-slate-400 mx-auto mb-1" />
             <strong className="text-base text-slate-800 block">Sem medições no período selecionado</strong>
