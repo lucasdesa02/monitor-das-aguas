@@ -129,23 +129,15 @@ export function Footer() {
         </div>
 
         {/* Apoio via PIX */}
-        <div className="border-t border-slate-700/60 pt-6 pb-5 flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <Heart className="w-5 h-5 text-rose-400 shrink-0" />
-            <div>
-              <p className="text-white text-xs font-semibold">Apoie para manter o projeto funcionando</p>
-              <p className="text-slate-400 text-[11px] mt-0.5">Qualquer valor ajuda a cobrir custos de servidores e desenvolvimento.</p>
-            </div>
-          </div>
-          <div className="flex items-center gap-3 bg-teal-900/40 border border-teal-700/50 rounded-lg px-4 py-2.5">
-            <div className="text-right">
-              <p className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold">Chave PIX (e-mail)</p>
-              <p className="text-teal-300 font-mono text-sm font-semibold select-all">lukinhafreeride@gmail.com</p>
-            </div>
-          </div>
+        <div className="border-t border-slate-700/60 pt-4 pb-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
+          <span className="flex items-center gap-1.5 text-slate-300">
+            <Heart className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+            Apoie para manter o projeto funcionando — PIX:
+          </span>
+          <span className="text-teal-300 font-mono select-all">b2114f52-5d91-4f8d-bff5-baea2a908e9e</span>
         </div>
 
-        <div className="border-t border-slate-800 pt-6 flex flex-col sm:flex-row items-center justify-between text-xs text-slate-500">
+<div className="border-t border-slate-800 pt-6 flex flex-col sm:flex-row items-center justify-between text-xs text-slate-500">
           <p>© 2026 Monitor das Águas. Versão Pública e Experimental.</p>
           <p className="mt-2 sm:mt-0">Desenvolvido por <span className="text-teal-400 font-semibold">Lucas de Sá</span> com foco em transparência e segurança hidrológica.</p>
         </div>
