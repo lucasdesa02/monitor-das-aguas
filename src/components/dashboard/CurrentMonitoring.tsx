@@ -300,6 +300,8 @@ export function CurrentMonitoring() {
   // Preparação dos dados para a série do gráfico
   const currentStation = CURRENT_STATIONS.find(s => s.slug === selectedSlug) || CURRENT_STATIONS[0];
   const stationThresholds = getThresholds(selectedSlug);
+  const selectedMuniConfig = MUNICIPALITIES_CONFIG.find(m => m.slug === selectedSlug);
+  const chartCityLabel = selectedMuniConfig ? `${selectedMuniConfig.name}/${selectedMuniConfig.state}` : currentStation.city;
 
   const start = period === 'custom' ? Date.parse(from + 'Z') : now - Number(period) * 3600000;
   const end = period === 'custom' ? Date.parse(until + 'Z') : now;
@@ -916,7 +918,7 @@ export function CurrentMonitoring() {
           <div>
             <h3 className="text-xl sm:text-2xl font-bold text-slate-900 flex items-center gap-2">
               <BarChart2 className="w-6 h-6 text-teal-600" />
-              Série Temporal e Histórico — {currentStation.city}
+              Série Temporal e Histórico — {chartCityLabel}
             </h3>
             <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
               Visualização contínua com linhas de cota (Atenção, Alerta e Inundação) e marcação de consistência.
