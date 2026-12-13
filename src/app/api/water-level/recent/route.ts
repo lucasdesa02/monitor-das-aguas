@@ -7,6 +7,7 @@ import { getCurrentThresholdLevel } from '@/lib/hydrology/riverThresholds';
 import { fetchSnirhSeries } from '@/lib/services/snirh';
 import { pushHistory, getHistory, HistoricalPoint } from '@/lib/services/serverReadingHistory';
 import { fetchINEAStationData } from '@/lib/services/hydrologySources';
+import { fetchSaceStation, getSaceStation } from '@/lib/services/saceSgbService';
 
 export const maxDuration = 60;
 
@@ -116,7 +117,36 @@ export async function GET(request: Request) {
       }
     }
 
-    // 3. Se a série tem poucos pontos (≤ 2), tenta SNIRH série histórica pública para enriquecer
+    // 3. Para estações SACE-SGB, suplementa com leitura em tempo real (mesmo padrão do INEA)
+    if (getSaceStation(stationSlug)) {
+      try {
+        const sace = await fetchSaceStation(stationSlug);
+        if (sace?.currentLevelCm != null && sace.lastUpdated) {
+          const sacePoint: NormalizedWaterLevelPoint = {
+            stationCode: String(stationCode),
+            observedAt: sace.lastUpdated,
+            updatedAt: new Date().toISOString(),
+            valueCm: Math.round(sace.currentLevelCm),
+            quality: 'good',
+            provenance: 'official',
+          };
+          const saceTime = new Date(sace.lastUpdated).getTime();
+          if (series.length === 0) {
+            series = [sacePoint];
+            seriesSource = 'SACE/SGB';
+          } else {
+            const lastTime = new Date(series[series.length - 1].observedAt).getTime();
+            if (saceTime > lastTime + 5 * 60 * 1000) {
+              series.push(sacePoint);
+            }
+          }
+        }
+      } catch {
+        // SACE é suplementar — falha silenciosa
+      }
+    }
+
+    // 5. Se a série tem poucos pontos (≤ 2), tenta SNIRH série histórica pública para enriquecer
     // Isso cobre: (a) ANA+INEA falharam, (b) INEA retornou só 1 ponto (Itaperuna tem histórico SNIRH)
     if (series.length <= 2) {
       try {
@@ -145,7 +175,7 @@ export async function GET(request: Request) {
       }
     }
 
-    // 4. Se ainda vazio e tem dados anteriores no servidor (SNIRH ponto único acumulado)
+    // 6. Se ainda vazio e tem dados anteriores no servidor (SNIRH ponto único acumulado)
     if (series.length === 0) {
       const history = getHistory(stationSlug, days);
       if (history.length > 0) {
