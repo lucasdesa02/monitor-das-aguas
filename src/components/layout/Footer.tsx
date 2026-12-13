@@ -1,6 +1,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { ShieldAlert, ExternalLink, Waves, Phone, Heart } from 'lucide-react';
+import { PixCopyButton } from './PixCopyButton';
 
 export function Footer() {
   return (
@@ -134,7 +135,7 @@ export function Footer() {
             <Heart className="w-3.5 h-3.5 text-rose-400 shrink-0" />
             Apoie para manter o projeto funcionando — PIX:
           </span>
-          <span className="text-teal-300 font-mono select-all">b2114f52-5d91-4f8d-bff5-baea2a908e9e</span>
+          <PixCopyButton pixKey="b2114f52-5d91-4f8d-bff5-baea2a908e9e" />
         </div>
 
 <div className="border-t border-slate-800 pt-6 flex flex-col sm:flex-row items-center justify-between text-xs text-slate-500">
