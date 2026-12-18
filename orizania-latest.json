@@ -1,11 +1,7 @@
 {
-  "source": "thumbnail",
-  "algoritmo_m": 0.28,
-  "ia_m": 0.45,
-  "qualidade_algoritmo": "alta",
   "level_m": null,
-  "error": "divergencia",
+  "error": "camera_offline",
   "confidence": "none",
   "timestamp": null,
-  "last_checked": "2026-12-18T14:02:36Z"
+  "last_checked": "2026-12-18T14:12:31Z"
 }
