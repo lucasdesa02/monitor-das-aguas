@@ -1998,5 +1998,13 @@
     "timestamp": "2026-12-18T03:00:46Z",
     "algoritmo_m": 0.09,
     "ia_m": 0.05
+  },
+  {
+    "level_m": 0.1,
+    "below_zero": null,
+    "confidence": "medium",
+    "timestamp": "2026-12-18T03:10:42Z",
+    "algoritmo_m": 0.1,
+    "ia_m": 0
   }
 ]
