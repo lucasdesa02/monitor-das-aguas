@@ -2182,5 +2182,13 @@
     "timestamp": "2026-12-18T08:43:03Z",
     "algoritmo_m": 0.6,
     "ia_m": 0.5
+  },
+  {
+    "level_m": 0.59,
+    "below_zero": null,
+    "confidence": "medium",
+    "timestamp": "2026-12-18T08:51:16Z",
+    "algoritmo_m": 0.59,
+    "ia_m": 0.55
   }
 ]
