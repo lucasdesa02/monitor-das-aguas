@@ -1,10 +1,11 @@
 {
   "source": "thumbnail",
   "algoritmo_m": 0.1,
-  "ia_m": 0.2,
+  "ia_m": 0.3,
   "qualidade_algoritmo": "alta",
-  "level_m": 0.1,
-  "confidence": "medium",
-  "timestamp": "2026-12-19T13:12:06Z",
-  "last_checked": "2026-12-19T13:12:06Z"
+  "level_m": null,
+  "error": "divergencia",
+  "confidence": "none",
+  "timestamp": null,
+  "last_checked": "2026-12-19T13:22:07Z"
 }
