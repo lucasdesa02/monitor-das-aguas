@@ -1,12 +1,12 @@
 {
   "source": "thumbnail",
   "algoritmo_m": null,
-  "ia_m": 0.05,
+  "ia_m": 0,
   "qualidade_algoritmo": "baixa",
   "level_m": null,
   "error": "algoritmo_sem_leitura",
   "motivo": "linha d'água não encontrada com transição nítida",
   "confidence": "none",
   "timestamp": null,
-  "last_checked": "2026-12-20T10:06:35Z"
+  "last_checked": "2026-12-20T10:15:21Z"
 }
