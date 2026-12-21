@@ -1,13 +1,5 @@
 [
   {
-    "level_m": 0.35,
-    "below_zero": null,
-    "confidence": "medium",
-    "timestamp": "2026-12-18T12:52:37Z",
-    "algoritmo_m": 0.35,
-    "ia_m": 0.35
-  },
-  {
     "level_m": 0.34,
     "below_zero": null,
     "confidence": "medium",
@@ -2302,5 +2294,13 @@
     "timestamp": "2026-12-21T01:35:22Z",
     "algoritmo_m": 0.04,
     "ia_m": 0.05
+  },
+  {
+    "level_m": 0.04,
+    "below_zero": null,
+    "confidence": "medium",
+    "timestamp": "2026-12-21T01:45:21Z",
+    "algoritmo_m": 0.04,
+    "ia_m": null
   }
 ]
