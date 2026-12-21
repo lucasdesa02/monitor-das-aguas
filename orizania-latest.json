@@ -1,12 +1,12 @@
 {
   "source": "thumbnail",
   "algoritmo_m": null,
-  "ia_m": 0.1,
+  "ia_m": 0,
   "qualidade_algoritmo": "baixa",
   "level_m": null,
   "error": "algoritmo_sem_leitura",
   "motivo": "imagem não parece a câmera de Orizânia (régua amarela não encontrada)",
   "confidence": "none",
   "timestamp": null,
-  "last_checked": "2026-12-21T10:16:28Z"
+  "last_checked": "2026-12-21T10:26:32Z"
 }
