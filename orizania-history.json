@@ -3,14 +3,6 @@
     "level_m": 0.08,
     "below_zero": null,
     "confidence": "medium",
-    "timestamp": "2026-12-20T10:36:04Z",
-    "algoritmo_m": 0.08,
-    "ia_m": 0.05
-  },
-  {
-    "level_m": 0.08,
-    "below_zero": null,
-    "confidence": "medium",
     "timestamp": "2026-12-20T10:45:20Z",
     "algoritmo_m": 0.08,
     "ia_m": 0
@@ -2300,6 +2292,14 @@
     "below_zero": null,
     "confidence": "medium",
     "timestamp": "2026-12-22T23:43:30Z",
+    "algoritmo_m": 0.05,
+    "ia_m": 0.05
+  },
+  {
+    "level_m": 0.05,
+    "below_zero": null,
+    "confidence": "medium",
+    "timestamp": "2026-12-22T23:53:26Z",
     "algoritmo_m": 0.05,
     "ia_m": 0.05
   }
